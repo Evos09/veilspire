@@ -1,0 +1,181 @@
+{
+  "_about": "Master Hayame's dialogue tree (roadmap step 9, author Claude). Format: see src/story/DialogueTree.ts. {name} = player, {kills} = trial kills.",
+  "id": "hayame",
+  "speaker": "Master Hayame",
+  "portrait": "hayame",
+  "entry": [
+    { "if": { "step": 0 }, "goto": "intro" },
+    { "if": { "step": 1 }, "goto": "trial" },
+    { "if": { "step": 2 }, "goto": "trial_done" },
+    { "if": { "step": 3 }, "goto": "during" },
+    { "if": { "step": 4 }, "goto": "confession" },
+    { "if": { "step": 5 }, "goto": "spire_go" },
+    { "if": { "step": 6 }, "goto": "ending" },
+    { "goto": "idle" }
+  ],
+  "nodes": {
+    "intro": {
+      "lines": [
+        "So you came, {name}. Good. Sit. No, stand. There is no time to sit any more.",
+        "You have seen the grey creeping into the fields. The old ones call it the Pale. It is spreading faster this year.",
+        "Ten great beasts guard this land. The Wardens. Once they were men and women, the Shogun's generals, and their souls are bound inside those bodies.",
+        "Defeat a Warden and its soul goes free. Free all ten and the Pale will lift. The Waking Spire will open."
+      ],
+      "choices": [
+        { "id": "ask_pale", "text": "What is the Pale, truly?", "if": { "notFlag": "choice:ask_pale" }, "goto": "pale" },
+        { "id": "ask_why", "text": "Why send me, and not the Shogun's samurai?", "if": { "notFlag": "choice:ask_why" }, "goto": "why" },
+        { "id": "accept_oath", "text": "I will free them. You have my oath.", "goto": "intro_gift" }
+      ]
+    },
+    "pale": {
+      "lines": [
+        "Forgetting. Colour goes first, then names, then the reason anything was loved at all.",
+        "A field in the Pale still grows rice. Nobody remembers why they should eat it."
+      ],
+      "goto": "intro_more"
+    },
+    "why": {
+      "lines": [
+        "The Shogun's samurai are ronin now, or bandits, or bones. The Hollow Choir took the rest.",
+        "And you are the only student I have left who still listens. Mostly."
+      ],
+      "goto": "intro_more"
+    },
+    "intro_more": {
+      "lines": ["Anything else, before I put a sword in your hands?"],
+      "choices": [
+        { "id": "ask_pale", "text": "What is the Pale, truly?", "if": { "notFlag": "choice:ask_pale" }, "goto": "pale" },
+        { "id": "ask_why", "text": "Why send me, and not the Shogun's samurai?", "if": { "notFlag": "choice:ask_why" }, "goto": "why" },
+        { "id": "accept_oath", "text": "I will free them. You have my oath.", "goto": "intro_gift" }
+      ]
+    },
+    "intro_gift": {
+      "lines": [
+        "Take these. Hinoko was my first katana. The nodachi hung above our shrine for forty years. Swing it with both hands or not at all.",
+        "But first show me your blade is more than a stick. Cut down five of the creatures on the plains, then come back to me."
+      ],
+      "effect": "give_starter_kit"
+    },
+    "trial": {
+      "lines": ["Five creatures on the plains, {name}. Go on. The grass will not cut itself.", "({kills} / 5 slain)"]
+    },
+    "trial_done": {
+      "lines": [
+        "Hm. Your footwork is still sloppy, but your blade is honest.",
+        "The first Warden is the Grovekeeper Aurox. It sleeps in the stone circle west of here, where the plains turn toward the Spire.",
+        "Old Genta, by the well. He served under the general inside the Aurox. Hear him before you draw on it.",
+        "Press M for your map. The red circles are the Warden arenas. Eat when you are hurt (R), roll away when it rears up (Q).",
+        "Go. And {name}, whatever the freed souls tell you, come back and tell me. Everything."
+      ],
+      "effect": "trial_reward"
+    },
+    "during": {
+      "lines": ["Free the next Warden, {name}. They grow stronger the closer you get to the Spire. Do not rush."],
+      "insert": "freed_memories",
+      "choices": [
+        { "id": "ask_grey", "text": "The souls speak of a woman in grey. Who is she?", "if": { "all": [{ "flag": "heard_grey" }, { "notFlag": "choice:ask_grey" }] }, "goto": "dodge_grey" },
+        { "id": "ask_mask", "text": "A masked man at the Reedwick gate called me \"little sibling\".", "if": { "all": [{ "flag": "met_ren" }, { "notFlag": "choice:ask_mask" }, { "notFlag": "duel_ren_1" }] }, "goto": "dodge_mask" },
+        { "id": "ask_ren", "text": "Tell me about Ren.", "if": { "all": [{ "flag": "duel_ren_1" }, { "notFlag": "choice:ask_ren" }] }, "goto": "about_ren" },
+        { "id": "ask_shore", "text": "Ren was on the Tidewatch shore, where you light your lantern.", "if": { "all": [{ "flag": "ren_shore" }, { "notFlag": "choice:ask_shore" }] }, "goto": "about_shore" },
+        { "id": "leave_during", "text": "I will go on." }
+      ]
+    },
+    "dodge_grey": {
+      "lines": ["... Free them all, {name}. Then ask me again, and I will answer. You have my word, for whatever it is worth."],
+      "set": { "hayame_evaded": true }
+    },
+    "dodge_mask": {
+      "lines": ["... Did he.", "Free the Wardens, {name}. Do not stop for the Choir, whatever they say to you. They are very good at saying things."]
+    },
+    "about_ren": {
+      "lines": [
+        "He was quick, and kind, and he asked too many questions. He used to sweep this yard without being told.",
+        "The year the Pale reached his village, everyone in it forgot his name. His mother too. He left the dojo that winter, and the Choir found him before I did.",
+        "If he stands in your way again, do not hold back for my sake. He will not hold back for his."
+      ]
+    },
+    "about_shore": {
+      "lines": [
+        "... Every year?",
+        "(She looks away, toward the coast road.)",
+        "Of course he was. He always did see more than he said. I should have lit one for his village. I never knew its name. That is the Pale, {name}. It takes the names first, and then it takes the shame of not knowing them."
+      ]
+    },
+    "confession": {
+      "lines": [
+        "So. They told you about the woman in grey.",
+        "Yes. It was me. I held the knife. I thought a land guarded forever would never fade. I was a fool with a steady hand.",
+        "Kagetsura tried to stop me, and I sealed him in his own Spire so no one would undo it.",
+        "(She waits. She does not look away.)"
+      ],
+      "choices": [
+        { "id": "forgive", "text": "I forgive you, Master.", "set": { "hayame_forgiven": true }, "goto": "confession_forgive" },
+        { "id": "reproach", "text": "You should have told me.", "set": { "hayame_reproached": true }, "goto": "confession_reproach" },
+        { "id": "silence", "text": "(Say nothing.)", "set": { "hayame_silence": true }, "goto": "confession_silence" }
+      ]
+    },
+    "confession_forgive": {
+      "lines": ["... Do not be kind to me yet. Be kind to him first."],
+      "goto": "confession_go"
+    },
+    "confession_reproach": {
+      "lines": ["Yes. I should have. I told myself you would fight better not knowing. That was a lie I told for my own sake, not yours."],
+      "goto": "confession_go"
+    },
+    "confession_silence": {
+      "lines": ["(You say nothing. She waits a long time, and then she nods, slowly, as if you had said something she agreed with.)"],
+      "goto": "confession_go"
+    },
+    "confession_go": {
+      "lines": [
+        "Tokiwa told you the Spire is a clock. Then it will open at dusk, for one hour, and Kagetsura will be at the top of it, in what is left of his garden.",
+        "Taku in Hinomura asked you for the embers. Take them to him first. A blade forged from all ten of them can cut what my knife cut. Nothing else can.",
+        "Ren will be at the gate. He will have known before either of us. If you can bring him home, bring him. If you cannot...",
+        "(She does not finish.)",
+        "Go up, {name}. Free him. That is the last thing I will ever ask of you."
+      ],
+      "effect": "confession_heard"
+    },
+    "spire_go": {
+      "lines": [
+        { "if": { "at": "forge" }, "text": "Taku is waiting for the embers, {name}. Go to Hinomura first. Then go up." },
+        { "if": { "at": "gate" }, "text": "The Spire opens at dusk, from the fourth hour after noon until the ninth. Be at the gate before the light goes." },
+        { "if": { "at": "gate" }, "text": "Ren will be there. Whatever you decide, decide it yourself. Not for me." },
+        { "if": { "at": "warden" }, "text": "You are past the gate. Then go up, {name}. He is waiting, and he has waited long enough." },
+        { "if": { "notFlag": "hayame_forgiven" }, "text": "(She does not ask you to forgive her. She asks whether you have eaten.)" },
+        { "if": { "flag": "hayame_forgiven" }, "text": "(She checks the wrapping on your sword hilt, the way she did when you were new to the dojo.)" }
+      ]
+    },
+    "ending": {
+      "lines": [
+        "You freed him. I felt it. The whole land breathed out at once.",
+        "(You tell her what the Shogun said: she took his face so no one would follow him. Tell his teacher he forgives her. Tell her the garden may finally rest.)",
+        { "if": { "flag": "hayame_forgiven" }, "text": "He forgave me too? Then that is two of you, and I have run out of reasons to stay awake. I think I will sleep tonight. I have not slept properly in twenty years." },
+        { "if": { "flag": "hayame_reproached" }, "text": "He forgave me. You told me I should have told you, and you were right. I will spend what is left of my life lighting lanterns, one for every name I took. It will not be enough. I will do it anyway." },
+        { "if": { "flag": "hayame_silence" }, "text": "He forgave me. You said nothing, when I told you. I understand silence better than anyone, {name}. I kept one for twenty years." },
+        { "if": { "flag": "ren_spared" }, "text": "(In the yard behind her, Ren is sweeping, his mask nowhere to be seen. He does not look up, but the broom has stopped.)" },
+        { "if": { "flag": "ren_spared" }, "text": "Two students. I did not deserve one." },
+        { "if": { "flag": "ren_ended" }, "text": "(At the Ember shrine a white mask hangs on a peg. Two lanterns burn beside it: the one Hayame lights for the ones she bound, and a second, new one.)" },
+        { "if": { "flag": "ren_ended" }, "text": "That one is his. I will light it every evening. Do not tell me you are sorry, {name}. He chose the gate. You only answered him." },
+        { "if": { "all": [{ "notFlag": "ren_spared" }, { "notFlag": "ren_ended" }] }, "text": "Ren was not at the gate? ... Then he is still out there somewhere, choosing. Perhaps one day he will choose the road home." },
+        "The Pale is lifting, but the land still remembers the wound. Keep your blade sharp, {name}. There will always be wanderers who need one."
+      ],
+      "effect": "ending_reward"
+    },
+    "idle": {
+      "lines": [
+        "Keep your blade sharp, {name}.",
+        { "if": { "all": [{ "flag": "ren_spared" }, { "step": 7 }] }, "text": "Ren swept the yard twice this morning. I did not ask him to. I did not ask him to stay, either. He stayed." },
+        { "if": { "all": [{ "flag": "ren_ended" }, { "step": 7 }] }, "text": "(The two lanterns at the Ember shrine are lit. She lights them herself, every evening, before she eats.)" },
+        { "if": { "all": [{ "notFlag": "forged" }, { "step": 7 }] }, "text": "Taku sent word from Hinomura. He is still waiting for the embers you carry, and he says the forge is hot. Go and see him." }
+      ],
+      "choices": [
+        { "id": "ask_spire", "text": "What is at the top of the Spire now?", "if": { "step": 7 }, "goto": "spire" },
+        { "id": "leave_idle", "text": "Farewell, Master." }
+      ]
+    },
+    "spire": {
+      "lines": ["A garden, they say. His garden. Nobody tends it now. Perhaps you should."]
+    }
+  }
+}

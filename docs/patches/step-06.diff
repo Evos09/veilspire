@@ -1,0 +1,714 @@
+diff --git a/public/assets/manifest.json b/public/assets/manifest.json
+index ffd6af2..14b63bc 100644
+--- a/public/assets/manifest.json
++++ b/public/assets/manifest.json
+@@ -79,6 +79,9 @@
+     "umbrella": "assets/flora/umbrella.glb",
+     "willow": "assets/flora/willow.glb"
+   },
++  "flora_lod": {
++    "palm": "assets/flora/palm_lod1.glb"
++  },
+   "weapons": {
+     "arming_sword": "assets/weapons/arming_sword.glb",
+     "bokken": "assets/weapons/bokken.glb",
+diff --git a/src/main.ts b/src/main.ts
+index bf0ea3a..7933232 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -19,6 +19,8 @@ import { Net } from './net/Net.js';
+ import { Post } from './render/Post.js';
+ import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
+ import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js';
++import { updateCharacterLOD, setCharacterDetail } from './render/CharacterLOD.js';
++import { MobLOD } from './world/MobLOD.js';
+ 
+ declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+ const START = SPAWN!; // data/world.js marks exactly one town as the start
+@@ -62,13 +64,22 @@ const ocean = makeOcean(); scene.add(ocean);
+ // ------------------------------------------------------------------ graphics presets (ui/GraphicsSettings.ts)
+ // The preset (auto-picked from the GPU on first run, O to change) sets render scale, MSAA, bloom, SSAO and the
+ // shadow-map size; dynamic resolution then trims the render scale to hold the target frame rate.
++const oceanFull = ocean.material as THREE.MeshPhysicalMaterial;
++let oceanSimple: THREE.MeshStandardMaterial | null = null; // no clearcoat / physical layers: several ms cheaper on iGPUs
+ function applyGraphics(o: GraphicsOptions, pixelRatio: number) {
++  const sea = ocean as THREE.Mesh; // makeOcean() is typed with its physical material
++  if (o.water === 'simple') sea.material = oceanSimple ??= new THREE.MeshStandardMaterial({ color: oceanFull.color, roughness: 0.1, metalness: 0,
++    transparent: true, opacity: oceanFull.opacity, normalMap: oceanFull.normalMap, normalScale: oceanFull.normalScale });
++  else sea.material = oceanFull;
++  setCharacterDetail(o.characters);
+   renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
+   post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao }); post.setSize(innerWidth, innerHeight);
+   sun.castShadow = o.shadows > 0;
+   if (o.shadows > 0 && sun.shadow.mapSize.x !== o.shadows) { sun.shadow.mapSize.set(o.shadows, o.shadows); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+ }
+ const gfx = new GraphicsSettings(renderer, applyGraphics);
++const mobLOD = new MobLOD();
++// grass density stays its own (reload-time) setting; with none saved it follows the preset (Low -> Grass: Low)
+ gfx.mountPanel(document.body);
+ gfx.applyNow();
+ 
+@@ -184,9 +195,10 @@ async function build() {
+   setLoad('Raising terrain…', 0.62); await nextFrame();
+   state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
+   setLoad('Growing grass…', 0.7); await nextFrame();
+-  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
++  state.grass = new Grass(state.land, +store.get('veil.grass', gfx.opts.preset === 'low' ? '0.5' : '1')); scene.add(state.grass.group);
+   setLoad('Planting forests…', 0.75); await nextFrame();
+-  try { state.flora = new Flora(state.land, timeU, floraGLB); } // a model that loaded but can't be instanced: all-procedural flora
++  const floraLOD = await preload('flora_lod'); // decimated far versions (tools/blender/make_lod.py); missing ones: full model everywhere
++  try { state.flora = new Flora(state.land, timeU, floraGLB, floraLOD); } // a model that loaded but can't be instanced: all-procedural flora
+   catch (e) { assetFailed('flora models', 'assets/flora/', e, 'rebuilding with procedural flora'); state.flora = new Flora(state.land, timeU, {}); }
+   scene.add(state.flora.group);
+   setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
+@@ -408,15 +420,11 @@ function frame(now: number, manual = false) {
+   ocean.position.x = Math.round(cam.x / 100) * 100; ocean.position.z = Math.round(cam.z / 100) * 100; ocean.userData.update(t);
+   state.places.userData.crown.rotation.y = t * 0.2;
+   for (const b of state.places.userData.beacons) b.mesh.rotation.y = t * 0.5;
+-  for (const m of state.mobs.mobs) {
+-    const d2 = m.group.position.distanceToSquared(cam), boss = m.boss;
+-    const near = d2 < 420 * 420 || (boss && d2 < 900 * 900);
+-    m.group.visible = near && !m.gone;
+-    if (near) m.update(worldT, dt);
+-    m.label.visible = !m.dead && d2 < (boss ? 160 : 55) ** 2;
+-  }
++  mobLOD.update(state.mobs.mobs, camera, worldT, dt); // draw range, 3 LOD levels and frustum culling (world/MobLOD.ts)
+   state.story.update(t, dt);
+   net.update(t, dt);
++  updateCharacterLOD(P.model, cam); // scanned characters: full scan up close, decimated body far away and for shadows
++  for (const r of net.remotes.values()) updateCharacterLOD(r.model, cam);
+   if (state.started) net.sendState(P);
+   const focus = state.started ? P.pos : cam; // shadow frustum follows the player
+   sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(keyDir, 400);
+@@ -444,7 +452,7 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
+ // ------------------------------------------------------------------ title screen
+ $('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
+ $('colorInput').value = store.get('veil.color', '#1c1a22');
+-$('grassQ').value = store.get('veil.grass', '1');
++$('grassQ').value = store.get('veil.grass', gfx.opts.preset === 'low' ? '0.5' : '1');
+ $('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
+ $('gfxQ').value = gfx.opts.preset === 'custom' ? 'custom' : gfx.opts.preset;
+ $('gfxQ').addEventListener('change', (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v !== 'custom') gfx.setPreset(v as any); });
+@@ -476,5 +484,6 @@ window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | nu
+   assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
+   hdrEnv, // the baked HDR environment (render/Environment.ts)
+   gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
++  mobLOD, // mob LOD / culling (world/MobLOD.ts); mobLOD.stats counts mobs per level each frame
+   /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
+   envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
+diff --git a/src/player/Player.js b/src/player/Player.js
+index 27174e2..ece0d4d 100644
+--- a/src/player/Player.js
++++ b/src/player/Player.js
+@@ -3,6 +3,7 @@ import { ITEMS } from '../data/items.js';
+ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+ import { buildWeapon, buildSheath, movePose, GUARD, MOVE_IDS, classOf } from './Weapons.js';
+ import { toToon, outlineMaterial, loadGLTF } from '../world/Assets.js';
++import { prepareLOD, attachLOD } from '../render/CharacterLOD.js';
+ 
+ // The Wanderer: a samurai-style figure (hat, robe/armour, sword). makeWanderer() is also used for
+ // other players and NPCs. The model faces +X. setGear() swaps weapon, helmet and armour.
+@@ -28,6 +29,10 @@ export async function loadRig() {
+   await Promise.allSettled(HUMANS.map(async n => { // loadGLTF never rejects: a missing model is logged and skipped
+     const g = await loadGLTF(`assets/characters/${n}.glb`, `character "${n}"`, n === 'wanderer' ? 'using the procedural figure' : 'using the wanderer rig or the procedural figure');
+     if (g) RIGS[n] = { scene: g.scene, clips: Object.fromEntries(g.animations.map(c => [c.name, c])) };
++    if (g && SCANNED.has(n)) { // decimated body for shadows and distance (render/CharacterLOD.ts, tools/blender/make_lod.py)
++      const lod = await loadGLTF(`assets/characters/${n}_lod1.glb`, `character LOD "${n}"`, 'using the full mesh at every distance');
++      if (lod) RIGS[n].lod = prepareLOD(g.scene, lod.scene);
++    }
+   }));
+   return RIGS;
+ }
+@@ -51,6 +56,7 @@ function makeRigged(RIG, cloak, gear, opts) {
+     o.material = mats[o.material.name] ??= (() => { let m = toToon(o.material); if (m === o.material) m = m.clone(); const c = tint[m.name]; if (c) m.color.set(c); return m; })();
+     if (o.isSkinnedMesh) skinned.push(o);
+   });
++  if (scanned && RIG.lod) attachLOD(root, RIG.lod);
+   if (!scanned) for (const o of skinned) { // cel outline (added after the traverse so outlines aren't outlined)
+     const ol = new THREE.SkinnedMesh(o.geometry, outlineMaterial()); ol.bind(o.skeleton, o.bindMatrix); ol.frustumCulled = false; o.add(ol);
+   }
+diff --git a/src/render/CharacterLOD.ts b/src/render/CharacterLOD.ts
+new file mode 100644
+index 0000000..04937bb
+--- /dev/null
++++ b/src/render/CharacterLOD.ts
+@@ -0,0 +1,96 @@
++/**
++ * Level of detail for the scanned (photogrammetry) characters.
++ * Author: Claude (roadmap step 6).
++ *
++ * The Ronin's body is one 1.5M-triangle skinned mesh. Skinning it twice a frame (camera + sun shadow) cost ~20 ms
++ * on an Iris Xe. Each character gets a decimated copy of the body (tools/blender/make_lod.py, ~60k triangles) bound
++ * to its own skeleton, which is used in two ways:
++ *  - It always casts the shadow instead of the full mesh. Up close it wears an invisible material (no colour or depth
++ *    writes), so the camera still sees only the full scan. The shadow pass draws with its own depth material, so the
++ *    LOD's silhouette still reaches the shadow map.
++ *  - Beyond LOD_DIST it replaces the full mesh on screen too (it gets the real material, the full mesh is hidden).
++ *    With character detail 'reduced' (the Low graphics preset) it is used at every distance.
++ */
++import * as THREE from 'three';
++
++/** Material for the near (shadow-only) LOD: draws nothing on screen. */
++const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
++/** Distance (m) beyond which the decimated mesh is drawn instead of the full scan (with a 10% hysteresis band). */
++export const LOD_DIST = 30;
++
++let detail: 'full' | 'reduced' = 'full';
++/** 'full' = the full scan up close (default), 'reduced' = the decimated body at every distance. Applied next update. */
++export function setCharacterDetail(d: 'full' | 'reduced') { detail = d; }
++
++/** A LOD body ready to be attached: geometry with joint indices already remapped to the full skeleton's bone order. */
++export interface PreparedLOD { geometry: THREE.BufferGeometry; }
++
++interface LODState { full: THREE.SkinnedMesh; lod: THREE.SkinnedMesh; far: boolean; material: THREE.Material | THREE.Material[] }
++
++const cache = new WeakMap<THREE.Object3D, PreparedLOD | null>();
++
++/**
++ * Match a LOD GLB's body to the full model's skeleton (by bone name), once per model.
++ * @param full the full model's GLTF scene (its first multi-bone SkinnedMesh is the body)
++ * @param lodScene the LOD GLB's scene
++ * @returns the prepared LOD, or null (and logs why) when the two can't be matched
++ */
++export function prepareLOD(full: THREE.Object3D, lodScene: THREE.Object3D): PreparedLOD | null {
++  if (cache.has(lodScene)) return cache.get(lodScene)!;
++  let res: PreparedLOD | null = null;
++  const body = findBody(full), lod = findBody(lodScene);
++  if (!body || !lod) console.error('CharacterLOD: no skinned body in the model or its LOD file (using the full mesh only)');
++  else {
++    const names = body.skeleton.bones.map(b => b.name);
++    const remap = lod.skeleton.bones.map(b => names.indexOf(b.name));
++    if (remap.some(i => i < 0)) console.error('CharacterLOD: LOD bones do not match the model (using the full mesh only)', lod.skeleton.bones.filter((_, i) => remap[i] < 0).map(b => b.name));
++    else {
++      const geometry = lod.geometry.clone(), si = geometry.getAttribute('skinIndex') as THREE.BufferAttribute;
++      const arr = new Uint16Array(si.count * 4);
++      for (let i = 0; i < arr.length; i++) arr[i] = remap[si.array[i]];
++      geometry.setAttribute('skinIndex', new THREE.BufferAttribute(arr, 4));
++      if (!body.geometry.boundingSphere) body.geometry.computeBoundingSphere();
++      geometry.boundingSphere = body.geometry.boundingSphere;
++      res = { geometry };
++    }
++  }
++  cache.set(lodScene, res);
++  return res;
++}
++
++/** First SkinnedMesh under `root` whose skeleton has more than one bone (the body, not a rigid prop). */
++function findBody(root: THREE.Object3D): THREE.SkinnedMesh | null {
++  let found: THREE.SkinnedMesh | null = null;
++  root.traverse(o => { if (!found && (o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton.bones.length > 1) found = o as THREE.SkinnedMesh; });
++  return found;
++}
++
++/**
++ * Give one character instance its LOD: a SkinnedMesh sharing the full body's skeleton, bind matrix and material.
++ * @param root the character root (its userData.charLOD is set)
++ * @param prepared result of {@link prepareLOD}
++ */
++export function attachLOD(root: THREE.Object3D, prepared: PreparedLOD) {
++  const full = findBody(root); if (!full?.parent) return;
++  const lod = new THREE.SkinnedMesh(prepared.geometry, SHADOW_ONLY);
++  lod.name = 'BodyLOD';
++  lod.position.copy(full.position); lod.quaternion.copy(full.quaternion); lod.scale.copy(full.scale);
++  lod.bind(full.skeleton, full.bindMatrix);
++  lod.frustumCulled = false; lod.castShadow = true; lod.receiveShadow = full.receiveShadow;
++  full.castShadow = false;
++  full.parent.add(lod);
++  root.userData.charLOD = { full, lod, far: false, material: full.material } satisfies LODState;
++}
++
++/**
++ * Pick the mesh to draw for a character this frame from its distance to the camera.
++ * @param root a character root (anything without userData.charLOD is ignored)
++ * @param cam camera world position
++ */
++export function updateCharacterLOD(root: THREE.Object3D | undefined, cam: THREE.Vector3) {
++  const s = root?.userData.charLOD as LODState | undefined; if (!s || !root) return;
++  const d = root.position.distanceTo(cam), far = detail === 'reduced' || (s.far ? d > LOD_DIST * 0.9 : d > LOD_DIST * 1.1);
++  if (far === s.far) return;
++  s.far = far; s.full.visible = !far;
++  s.lod.material = far ? s.material : SHADOW_ONLY;
++}
+diff --git a/src/ui/GraphicsSettings.ts b/src/ui/GraphicsSettings.ts
+index bef3b8e..c5beafb 100644
+--- a/src/ui/GraphicsSettings.ts
++++ b/src/ui/GraphicsSettings.ts
+@@ -15,6 +15,10 @@ export interface GraphicsOptions {
+   msaa: 0 | 2 | 4;
+   bloom: boolean;
+   ssao: boolean;
++  /** Ocean shading: 'full' = physical material with clearcoat, 'simple' = plain standard material. */
++  water: 'full' | 'simple';
++  /** Scanned characters: 'full' = full scan up close, 'reduced' = the decimated body everywhere (render/CharacterLOD.ts). */
++  characters: 'full' | 'reduced';
+   /** Sun shadow-map size, 0 = no shadows. */
+   shadows: 0 | 1024 | 2048 | 4096;
+   /** Lower the render resolution when frames run over the budget, raise it again when there is headroom. */
+@@ -22,16 +26,16 @@ export interface GraphicsOptions {
+   targetFps: number;
+ }
+ 
+-type PresetValues = Pick<GraphicsOptions, 'pixelRatio' | 'msaa' | 'bloom' | 'ssao' | 'shadows'>;
++type PresetValues = Pick<GraphicsOptions, 'pixelRatio' | 'msaa' | 'bloom' | 'ssao' | 'shadows' | 'water' | 'characters'>;
+ 
+ const dpr = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+ 
+ /** Built-in presets. Low targets 45 FPS on an HD 620 class iGPU (i5-7200U); Ultra assumes a discrete GPU. */
+ export const PRESETS: Record<PresetName, () => PresetValues> = {
+-  low: () => ({ pixelRatio: Math.min(dpr(), 0.75), msaa: 0, bloom: false, ssao: false, shadows: 1024 }),
+-  medium: () => ({ pixelRatio: Math.min(dpr(), 1), msaa: 2, bloom: true, ssao: false, shadows: 2048 }),
+-  high: () => ({ pixelRatio: Math.min(dpr(), 1.5), msaa: 4, bloom: true, ssao: true, shadows: 2048 }),
+-  ultra: () => ({ pixelRatio: Math.min(dpr(), 2), msaa: 4, bloom: true, ssao: true, shadows: 4096 }),
++  low: () => ({ pixelRatio: Math.min(dpr(), 0.75), msaa: 0, bloom: false, ssao: false, shadows: 1024, water: 'simple', characters: 'reduced' }),
++  medium: () => ({ pixelRatio: Math.min(dpr(), 1), msaa: 2, bloom: true, ssao: false, shadows: 2048, water: 'simple', characters: 'full' }),
++  high: () => ({ pixelRatio: Math.min(dpr(), 1.5), msaa: 4, bloom: true, ssao: true, shadows: 2048, water: 'full', characters: 'full' }),
++  ultra: () => ({ pixelRatio: Math.min(dpr(), 2), msaa: 4, bloom: true, ssao: true, shadows: 4096, water: 'full', characters: 'full' }),
+ };
+ 
+ export const STORAGE_KEY = 'veil.gfx';
+@@ -138,6 +142,8 @@ export class GraphicsSettings {
+       <label>Render scale <select data-k="pixelRatio"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+       <label>Anti-aliasing <select data-k="msaa"><option value="0">Off</option><option value="2">MSAA 2x</option><option value="4">MSAA 4x</option></select></label>
+       <label>Shadows <select data-k="shadows"><option value="0">Off</option><option value="1024">Low</option><option value="2048">High</option><option value="4096">Ultra</option></select></label>
++      <label>Water <select data-k="water"><option value="simple">Simple</option><option value="full">Reflective</option></select></label>
++      <label>Character detail <select data-k="characters"><option value="reduced">Reduced</option><option value="full">Full scan</option></select></label>
+       <label><input type="checkbox" data-k="bloom"/> Bloom</label>
+       <label><input type="checkbox" data-k="ssao"/> Ambient occlusion (SSAO)</label>
+       <label><input type="checkbox" data-k="dynamicRes"/> Dynamic resolution (target ${this.opts.targetFps} FPS)</label>
+@@ -146,7 +152,7 @@ export class GraphicsSettings {
+       const el = e.target as HTMLInputElement | HTMLSelectElement, k = el.dataset.k as keyof GraphicsOptions;
+       if (k === 'preset') this.setPreset(el.value as PresetName);
+       else if (el instanceof HTMLInputElement && el.type === 'checkbox') this.set({ [k]: el.checked });
+-      else this.set({ [k]: +el.value });
++      else this.set({ [k]: k === 'water' || k === 'characters' ? el.value : +el.value });
+     });
+     parent.append(p); this.panel = p; this.syncPanel();
+   }
+diff --git a/src/world/Flora.js b/src/world/Flora.js
+index 5ecd7aa..903d5cd 100644
+--- a/src/world/Flora.js
++++ b/src/world/Flora.js
+@@ -6,6 +6,9 @@ import { prefabParts } from './Assets.js';
+ 
+ // Trees / rocks / scatter across the whole continent. Instances are bucketed into 512 m cells
+ // (one InstancedMesh per type per cell) so frustum + distance culling stay cheap.
++// Types with a decimated model (manifest "flora_lod", tools/blender/make_lod.py) get a second instanced set per cell:
++// cells within LOD_NEAR of the camera draw the full model, the rest draw the LOD (roadmap step 6).
++const LOD_NEAR = 160; // m from the camera to the cell's edge
+ 
+ export const X = (geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) =>
+   geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+@@ -100,7 +103,7 @@ export function material(type, timeU) {
+ }
+ 
+ export class Flora {
+-  constructor(land, timeU, prefabs = {}) {
++  constructor(land, timeU, prefabs = {}, lodPrefabs = {}) {
+     this.group = new THREE.Group(); this.group.name = 'flora';
+     this.cells = [];
+     const r = rng(WORLD.seed + 7), CELL = 512, STEP = 20, cellArea = (STEP * STEP) / 10000;
+@@ -129,7 +132,7 @@ export class Flora {
+         }
+       }
+     }
+-    const geos = {};
++    const geos = {}, lodGeos = {};
+     this.count = 0;
+     for (const [key, b] of buckets) {
+       const [type, cell] = key.split('|'), [ci, cj] = cell.split(',').map(Number);
+@@ -138,19 +141,30 @@ export class Flora {
+         const pm = prefabs[type] && prefabParts(prefabs[type], proc.boundingBox.max.y - Math.max(0, proc.boundingBox.min.y));
+         geos[type] = pm ? pm.parts : [{ geometry: proc, material: material(type, timeU) }];
+       }
+-      for (const part of geos[type]) {
++      if (lodGeos[type] === undefined) { // decimated model at the full model's height, or null
++        const full = geos[type][0].geometry; full.computeBoundingBox();
++        const lp = prefabs[type] && lodPrefabs[type] && prefabParts(lodPrefabs[type], full.boundingBox.max.y - Math.max(0, full.boundingBox.min.y));
++        lodGeos[type] = lp ? lp.parts : null;
++      }
++      const sets = lodGeos[type] ? [['near', geos[type]], ['far', lodGeos[type]]] : [['all', geos[type]]];
++      for (const [lod, parts] of sets) for (const part of parts) {
+         const inst = new THREE.InstancedMesh(part.geometry, part.material, b.m.length);
+         b.m.forEach((mm, i) => { inst.setMatrixAt(i, mm); inst.setColorAt(i, b.c[i]); });
+-        inst.castShadow = type !== 'reeds'; inst.receiveShadow = true;
++        inst.castShadow = type !== 'reeds' && lod !== 'far'; inst.receiveShadow = true; // far cells lie outside the sun's shadow box
+         inst.computeBoundingSphere();
+-        inst.name = type;
++        inst.name = lod === 'far' ? `${type}_lod` : type;
+         this.group.add(inst);
+-        this.cells.push({ inst, x: (ci + 0.5) * CELL - WORLD.half, z: (cj + 0.5) * CELL - WORLD.half, small: type === 'reeds' || type === 'boulder' });
++        this.cells.push({ inst, lod, x: (ci + 0.5) * CELL - WORLD.half, z: (cj + 0.5) * CELL - WORLD.half, small: type === 'reeds' || type === 'boulder' });
+       }
+       this.count += b.m.length;
+     }
+   }
+   update(cam) {
+-    for (const c of this.cells) c.inst.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < (c.small ? 700 : 1900);
++    for (const c of this.cells) {
++      const inRange = Math.hypot(c.x - cam.x, c.z - cam.z) < (c.small ? 700 : 1900);
++      if (c.lod === 'all' || !inRange) { c.inst.visible = inRange; continue; }
++      const edge = Math.hypot(Math.max(0, Math.abs(c.x - cam.x) - 256), Math.max(0, Math.abs(c.z - cam.z) - 256)); // to the 512 m cell
++      c.inst.visible = (edge < LOD_NEAR) === (c.lod === 'near');
++    }
+   }
+ }
+diff --git a/src/world/MobLOD.ts b/src/world/MobLOD.ts
+new file mode 100644
+index 0000000..c3f8bb1
+--- /dev/null
++++ b/src/world/MobLOD.ts
+@@ -0,0 +1,130 @@
++/**
++ * Mob level of detail and frustum culling.
++ * Author: Claude (roadmap step 6).
++ *
++ * Replaces the per-mob distance check that main.ts ran every frame. Each mob within its draw range gets one of three
++ * levels, chosen with a little hysteresis:
++ *  - LOD 0 (near): the full model with shadows, animated every frame.
++ *  - LOD 1 (mid): the full model without shadows, animated every third frame.
++ *  - LOD 2 (far): a low-poly proxy in the mob's own colours, built once and cached. Its position still follows the
++ *    shared, deterministic path, but it is not animated.
++ * Mobs outside the camera frustum are hidden and update only every CULLED_STRIDE frames (to keep their position
++ * current for the frustum test), unless they are fighting or dead (respawn timer), which always update. Their movement
++ * is a pure function of world time (world/Mobs.js), so they are in the right place again when they come into view.
++ */
++import * as THREE from 'three';
++
++/** Distance bands (m): [LOD0 -> LOD1, LOD1 -> LOD2]; mobs are drawn out to RANGE (bosses to BOSS_RANGE). */
++export const LOD_BANDS = [45, 150] as const;
++export const RANGE = 420, BOSS_RANGE = 900;
++/** Hysteresis: a mob must move this much past a band edge before switching back. */
++const HYST = 8;
++/** Frames between animation updates at LOD 1. */
++const MID_STRIDE = 3;
++/** Frames between updates of an off-screen mob: often enough that its position (used by the frustum test) stays current. */
++const CULLED_STRIDE = 10;
++/** Extra culling radius (m) for how far a mob can move between those updates. */
++const MOVE_MARGIN = 4;
++
++/** The parts of world/Mobs.js's Mob that LOD needs. */
++export interface MobLike {
++  group: THREE.Group; model: THREE.Object3D; label: THREE.Object3D;
++  boss: boolean; dead: boolean; gone: boolean; aggro: unknown; bodyH: number;
++  update(t: number, dt: number): unknown;
++}
++
++interface LODInfo { level: number; proxy: THREE.Mesh | null; proxyFor: THREE.Object3D | null; meshes: THREE.Mesh[]; meshesFor: THREE.Object3D | null; acc: number; frame: number; phase: number }
++
++const proxyGeo = new THREE.IcosahedronGeometry(1, 1);
++
++export class MobLOD {
++  private frustum = new THREE.Frustum();
++  private m4 = new THREE.Matrix4();
++  private sphere = new THREE.Sphere();
++  private info = new WeakMap<MobLike, LODInfo>();
++  private count = 0;
++  /** Counts from the last update, for play-tests: mobs per level, hidden by the frustum, and updated. */
++  stats = { lod0: 0, lod1: 0, lod2: 0, culled: 0, updated: 0 };
++
++  /**
++   * Choose each mob's level, show / hide it and run its update when needed. Call once per frame.
++   * @param mobs all mobs (spawnMobs().mobs)
++   * @param camera the view camera (its matrices must be current)
++   * @param t shared world time
++   * @param dt frame time (s)
++   */
++  update(mobs: MobLike[], camera: THREE.Camera, t: number, dt: number) {
++    camera.updateMatrixWorld();
++    this.frustum.setFromProjectionMatrix(this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
++    const cam = camera.position, s = this.stats;
++    s.lod0 = s.lod1 = s.lod2 = s.culled = s.updated = 0;
++    for (const m of mobs) {
++      const I = this.infoOf(m), d = m.group.position.distanceTo(cam);
++      const near = d < (m.boss ? BOSS_RANGE : RANGE);
++      const k = m.group.scale.x;
++      this.sphere.center.copy(m.group.position); this.sphere.center.y += m.bodyH * k * 0.5; this.sphere.radius = Math.max(1.5, m.bodyH * k * 1.2) + MOVE_MARGIN;
++      const inView = near && this.frustum.intersectsSphere(this.sphere);
++      m.group.visible = inView && !m.gone;
++      m.label.visible = !m.dead && d < (m.boss ? 160 : 55); // same label ranges as before
++      if (!near) continue;
++      I.acc += dt; // time since this mob's last update, so a skipped mob catches up in one step
++      if (!inView && !m.aggro && !m.dead) { // off screen and not fighting: only keep its position current, staggered per mob
++        s.culled++;
++        if (I.frame++ === 0 || (I.frame + I.phase) % CULLED_STRIDE === 0) { m.update(t, I.acc); I.acc = 0; s.updated++; } // first sight too
++        continue;
++      } // (dead mobs always update: their respawn timer runs in Mob.updateDead)
++      // level with hysteresis; fighting mobs are never proxies (their attack poses matter)
++      let level = d < LOD_BANDS[0] ? 0 : d < LOD_BANDS[1] ? 1 : 2;
++      if (level > I.level && d < LOD_BANDS[I.level] + HYST) level = I.level;
++      if (m.aggro && level === 2) level = 1;
++      if (level !== I.level || I.meshesFor !== m.model) this.setLevel(m, I, level);
++      s[level === 0 ? 'lod0' : level === 1 ? 'lod1' : 'lod2']++;
++      if (level === 1 && !m.aggro && ++I.frame % MID_STRIDE) continue; // animate mid-range mobs every third frame
++      m.update(t, I.acc); I.acc = 0; s.updated++;
++    }
++  }
++
++  /** Current level of one mob (0-2), for play-tests. */
++  levelOf(m: MobLike) { return this.info.get(m)?.level ?? 0; }
++
++  private infoOf(m: MobLike): LODInfo {
++    let I = this.info.get(m);
++    if (!I) { I = { level: 0, proxy: null, proxyFor: null, meshes: [], meshesFor: null, acc: 0, frame: 0, phase: this.count++ % CULLED_STRIDE }; this.info.set(m, I); }
++    return I;
++  }
++
++  /** Apply a level: shadows on the model at LOD 0 only, the proxy instead of the model at LOD 2. */
++  private setLevel(m: MobLike, I: LODInfo, level: number) {
++    I.level = level;
++    if (I.meshesFor !== m.model) { // the procedural body can be swapped for a GLB model after loading
++      I.meshes = []; m.model.traverse(o => { if ((o as THREE.Mesh).isMesh && o.castShadow) I.meshes.push(o as THREE.Mesh); });
++      I.meshesFor = m.model;
++    }
++    for (const o of I.meshes) o.castShadow = level === 0;
++    if (level === 2 && I.proxyFor !== m.model) this.buildProxy(m, I);
++    m.model.visible = level < 2;
++    if (I.proxy) I.proxy.visible = level === 2;
++  }
++
++  /** A squashed icosphere filling the model's bounds, in its most common material colour. */
++  private buildProxy(m: MobLike, I: LODInfo) {
++    if (I.proxy) { I.proxy.removeFromParent(); (I.proxy.material as THREE.Material).dispose(); }
++    const vis = m.model.visible; m.model.visible = true;
++    m.group.updateMatrixWorld(true);
++    const box = new THREE.Box3().setFromObject(m.model);
++    m.model.visible = vis;
++    box.applyMatrix4(this.m4.copy(m.group.matrixWorld).invert()); // into the group's own frame
++    const colors = new Map<string, number>(); let best = '#808080', n = 0;
++    m.model.traverse(o => {
++      const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
++      if (!(o as THREE.Mesh).isMesh || !mat?.color) return;
++      const key = '#' + mat.color.getHexString(), c = (colors.get(key) ?? 0) + 1; colors.set(key, c);
++      if (c > n) { n = c; best = key; }
++    });
++    const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
++    const p = new THREE.Mesh(proxyGeo, new THREE.MeshLambertMaterial({ color: best }));
++    p.scale.set(Math.max(size.x, 0.1) / 2, Math.max(size.y, 0.1) / 2, Math.max(size.z, 0.1) / 2); p.position.copy(ctr);
++    p.name = 'mobProxy'; p.userData.mob = m;
++    m.group.add(p); I.proxy = p; I.proxyFor = m.model;
++  }
++}
+diff --git a/tools/blender/make_lod.py b/tools/blender/make_lod.py
+new file mode 100644
+index 0000000..e9b3632
+--- /dev/null
++++ b/tools/blender/make_lod.py
+@@ -0,0 +1,53 @@
++"""
++Veilspire: skinned-character LOD generator (roadmap step 6). Author: Claude
++
++Imports a rigged character GLB, collapse-decimates every skinned mesh to --ratio of its triangles and exports a
++geometry-only GLB next to it: positions, normals, UVs and skin weights with no materials, textures or animations.
++Blender's collapse decimation interpolates vertex-group weights, so the LOD deforms like the original.
++The game binds the LOD mesh to the full model's own skeleton (joints matched by bone name) and gives it the full
++model's material, so the LOD file stays small and the textures are downloaded once.
++
++  blender -b -P tools/blender/make_lod.py -- public/assets/characters/ronin.glb public/assets/characters/ronin_lod1.glb --ratio 0.04
++
++Static props keep their materials with --keep-materials (the flora LODs are drawn with their own materials):
++
++  blender -b -P tools/blender/make_lod.py -- public/assets/flora/palm.glb public/assets/flora/palm_lod1.glb --ratio 0.12 --keep-materials
++
++src/player/Player.js uses <model>_lod1.glb for the scanned Ronin in two ways: as its shadow caster, and as the visible
++mesh beyond LOD_DIST. When the file is missing the full mesh is used for everything, as before.
++"""
++import sys
++import bpy
++
++sys.path.insert(0, __import__('os').path.dirname(__file__))
++import lib  # noqa: E402
++
++argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
++if len(argv) < 2:
++    sys.exit('usage: blender -b -P make_lod.py -- <in.glb> <out.glb> [--ratio 0.04]')
++SRC, OUT = argv[0], argv[1]
++RATIO = float(argv[argv.index('--ratio') + 1]) if '--ratio' in argv else 0.04
++KEEP_MATERIALS = '--keep-materials' in argv
++
++lib.reset()
++bpy.ops.import_scene.gltf(filepath=SRC)
++for act in list(bpy.data.actions):  # the LOD rides the full model's skeleton and clips
++    bpy.data.actions.remove(act)
++for o in bpy.data.objects:
++    if o.type == 'ARMATURE' and o.animation_data:
++        o.animation_data_clear()
++
++for o in [o for o in bpy.data.objects if o.type == 'MESH']:
++    before = sum(len(p.vertices) - 2 for p in o.data.polygons)
++    bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o
++    m = o.modifiers.new('LOD', 'DECIMATE'); m.decimate_type = 'COLLAPSE'; m.ratio = RATIO; m.use_collapse_triangulate = True
++    # decimate must run before the armature modifier, i.e. on the rest-pose mesh
++    while o.modifiers.find('LOD') > 0:
++        bpy.ops.object.modifier_move_up(modifier='LOD')
++    bpy.ops.object.modifier_apply(modifier='LOD')
++    if not KEEP_MATERIALS:  # characters: smooth scan surface; props keep their authored (faceted) shading
++        bpy.ops.object.shade_smooth()
++    after = sum(len(p.vertices) - 2 for p in o.data.polygons)
++    print(f'LOD {o.name}: {before} -> {after} tris ({after / max(before, 1):.2%})')
++
++lib.export(OUT, animations=False, export_materials='EXPORT' if KEEP_MATERIALS else 'NONE', export_normals=True)
+diff --git a/tools/make_textures.py b/tools/make_textures.py
+index dcb011e..9acf9f8 100644
+--- a/tools/make_textures.py
++++ b/tools/make_textures.py
+@@ -1,80 +1,80 @@
+-"""
+-Veilspire: procedural texture generator (reproducible, no network). Author: Claude
+-
+-Writes public/assets/placeholder.png - the 'missing texture' stand-in that src/world/Assets.js uses when a
+-texture fails to load. It is a 256x256, seamlessly tiling, low-contrast warm-grey checker (8x8 cells of
+-32 px) with soft grout lines and a little fixed-seed grain, so a missing texture reads as plain stone tiles
+-in-game instead of the usual magenta error pattern. The same seed always produces the same file.
+-
+-Also writes public/assets/dot.png (roadmap step 5), the 256x256 soft round sprite used by the ambient particles in
+-src/main.ts. It is white RGB with the shape entirely in alpha (a bright core plus a smooth falloff to exactly 0 at
+-the edge), so mipmapping never pulls in dark fringes and the material colour tints it freely.
+-
+-  python tools/make_textures.py            # writes public/assets/placeholder.png and public/assets/dot.png
+-  python tools/make_textures.py --show     # also opens the result in the default image viewer
+-"""
+-import argparse
+-from pathlib import Path
+-
+-import numpy as np
+-from PIL import Image
+-
+-ROOT = Path(__file__).resolve().parents[1]
+-OUT = ROOT / 'public' / 'assets' / 'placeholder.png'
+-DOT_OUT = ROOT / 'public' / 'assets' / 'dot.png'
+-DOT_SIZE = 256
+-
+-SIZE, CELL, SEED = 256, 32, 1234
+-LIGHT, DARK, GROUT = (150, 146, 140), (132, 128, 122), (104, 100, 96)  # sRGB, neutral warm grey
+-
+-
+-def placeholder(size=SIZE, cell=CELL, seed=SEED):
+-    """Return the placeholder tile as an RGB uint8 array (size x size x 3); tiles seamlessly when size % cell == 0."""
+-    y, x = np.mgrid[0:size, 0:size]
+-    checker = ((x // cell + y // cell) % 2).astype(bool)
+-    img = np.where(checker[..., None], np.array(DARK, np.float32), np.array(LIGHT, np.float32))
+-    # soft 2 px grout on the top / left edge of every cell (the pattern wraps, so the tile stays seamless)
+-    gx, gy = x % cell, y % cell
+-    grout = np.maximum((gx < 2) * (1.0 - 0.4 * gx), (gy < 2) * (1.0 - 0.4 * gy))[..., None]
+-    img = img * (1 - grout) + np.array(GROUT, np.float32) * grout
+-    # fixed-seed grain, slightly stronger per cell than per pixel, so the tiles don't look flat
+-    rng = np.random.default_rng(seed)
+-    cells = size // cell
+-    per_cell = rng.normal(0, 3.0, (cells, cells))[y // cell, x // cell]
+-    per_px = rng.normal(0, 2.5, (size, size))
+-    img = img + (per_cell + per_px)[..., None]
+-    return np.clip(np.round(img), 0, 255).astype(np.uint8)
+-
+-
+-def dot(size=DOT_SIZE):
+-    """Return the particle sprite as an RGBA uint8 array: white, with a radial alpha of a sharp core over a soft halo."""
+-    c = (size - 1) / 2
+-    y, x = np.mgrid[0:size, 0:size]
+-    r = np.hypot(x - c, y - c) / (size / 2)  # 0 at the centre, 1 at the edge midpoints
+-    core = np.exp(-(r / 0.16) ** 2)  # bright centre
+-    halo = np.clip(1 - r, 0, 1) ** 2.2  # soft glow reaching exactly 0 at r = 1
+-    a = np.clip(0.55 * core + 0.75 * halo, 0, 1)
+-    rgba = np.empty((size, size, 4), np.uint8)
+-    rgba[..., :3] = 255
+-    rgba[..., 3] = np.round(a * 255).astype(np.uint8)
+-    return rgba
+-
+-
+-def main():
+-    """Command-line entry: generate and save the placeholder texture."""
+-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+-    ap.add_argument('--show', action='store_true', help='open the result after writing it')
+-    a = ap.parse_args()
+-    OUT.parent.mkdir(parents=True, exist_ok=True)
+-    im = Image.fromarray(placeholder(), 'RGB')
+-    im.save(OUT, optimize=True)
+-    print(f'wrote {OUT.relative_to(ROOT)} ({im.width}x{im.height}, {OUT.stat().st_size} bytes)')
+-    d = Image.fromarray(dot(), 'RGBA')
+-    d.save(DOT_OUT, optimize=True)
+-    print(f'wrote {DOT_OUT.relative_to(ROOT)} ({d.width}x{d.height}, {DOT_OUT.stat().st_size} bytes)')
+-    if a.show:
+-        im.show()
+-
+-
+-if __name__ == '__main__':
+-    main()
++"""
++Veilspire: procedural texture generator (reproducible, no network). Author: Claude
++
++Writes public/assets/placeholder.png - the 'missing texture' stand-in that src/world/Assets.js uses when a
++texture fails to load. It is a 256x256, seamlessly tiling, low-contrast warm-grey checker (8x8 cells of
++32 px) with soft grout lines and a little fixed-seed grain, so a missing texture reads as plain stone tiles
++in-game instead of the usual magenta error pattern. The same seed always produces the same file.
++
++Also writes public/assets/dot.png (roadmap step 5), the 256x256 soft round sprite used by the ambient particles in
++src/main.ts. It is white RGB with the shape entirely in alpha (a bright core plus a smooth falloff to exactly 0 at
++the edge), so mipmapping never pulls in dark fringes and the material colour tints it freely.
++
++  python tools/make_textures.py            # writes public/assets/placeholder.png and public/assets/dot.png
++  python tools/make_textures.py --show     # also opens the result in the default image viewer
++"""
++import argparse
++from pathlib import Path
++
++import numpy as np
++from PIL import Image
++
++ROOT = Path(__file__).resolve().parents[1]
++OUT = ROOT / 'public' / 'assets' / 'placeholder.png'
++DOT_OUT = ROOT / 'public' / 'assets' / 'dot.png'
++DOT_SIZE = 256
++
++SIZE, CELL, SEED = 256, 32, 1234
++LIGHT, DARK, GROUT = (150, 146, 140), (132, 128, 122), (104, 100, 96)  # sRGB, neutral warm grey
++
++
++def placeholder(size=SIZE, cell=CELL, seed=SEED):
++    """Return the placeholder tile as an RGB uint8 array (size x size x 3); tiles seamlessly when size % cell == 0."""
++    y, x = np.mgrid[0:size, 0:size]
++    checker = ((x // cell + y // cell) % 2).astype(bool)
++    img = np.where(checker[..., None], np.array(DARK, np.float32), np.array(LIGHT, np.float32))
++    # soft 2 px grout on the top / left edge of every cell (the pattern wraps, so the tile stays seamless)
++    gx, gy = x % cell, y % cell
++    grout = np.maximum((gx < 2) * (1.0 - 0.4 * gx), (gy < 2) * (1.0 - 0.4 * gy))[..., None]
++    img = img * (1 - grout) + np.array(GROUT, np.float32) * grout
++    # fixed-seed grain, slightly stronger per cell than per pixel, so the tiles don't look flat
++    rng = np.random.default_rng(seed)
++    cells = size // cell
++    per_cell = rng.normal(0, 3.0, (cells, cells))[y // cell, x // cell]
++    per_px = rng.normal(0, 2.5, (size, size))
++    img = img + (per_cell + per_px)[..., None]
++    return np.clip(np.round(img), 0, 255).astype(np.uint8)
++
++
++def dot(size=DOT_SIZE):
++    """Return the particle sprite as an RGBA uint8 array: white, with a radial alpha of a sharp core over a soft halo."""
++    c = (size - 1) / 2
++    y, x = np.mgrid[0:size, 0:size]
++    r = np.hypot(x - c, y - c) / (size / 2)  # 0 at the centre, 1 at the edge midpoints
++    core = np.exp(-(r / 0.16) ** 2)  # bright centre
++    halo = np.clip(1 - r, 0, 1) ** 2.2  # soft glow reaching exactly 0 at r = 1
++    a = np.clip(0.55 * core + 0.75 * halo, 0, 1)
++    rgba = np.empty((size, size, 4), np.uint8)
++    rgba[..., :3] = 255
++    rgba[..., 3] = np.round(a * 255).astype(np.uint8)
++    return rgba
++
++
++def main():
++    """Command-line entry: generate and save the placeholder texture."""
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument('--show', action='store_true', help='open the result after writing it')
++    a = ap.parse_args()
++    OUT.parent.mkdir(parents=True, exist_ok=True)
++    im = Image.fromarray(placeholder(), 'RGB')
++    im.save(OUT, optimize=True)
++    print(f'wrote {OUT.relative_to(ROOT)} ({im.width}x{im.height}, {OUT.stat().st_size} bytes)')
++    d = Image.fromarray(dot(), 'RGBA')
++    d.save(DOT_OUT, optimize=True)
++    print(f'wrote {DOT_OUT.relative_to(ROOT)} ({d.width}x{d.height}, {DOT_OUT.stat().st_size} bytes)')
++    if a.show:
++        im.show()
++
++
++if __name__ == '__main__':
++    main()

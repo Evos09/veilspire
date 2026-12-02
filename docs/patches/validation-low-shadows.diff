@@ -1,0 +1,17 @@
+diff --git a/src/ui/GraphicsSettings.ts b/src/ui/GraphicsSettings.ts
+index b5b404e..8ae7de7 100644
+--- a/src/ui/GraphicsSettings.ts
++++ b/src/ui/GraphicsSettings.ts
+@@ -33,9 +33,10 @@ type PresetValues = Pick<GraphicsOptions, 'pixelRatio' | 'msaa' | 'bloom' | 'ssa
+ 
+ const dpr = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+ 
+-/** Built-in presets. Low targets 45 FPS on an HD 620 class iGPU (i5-7200U); Ultra assumes a discrete GPU. */
++/** Built-in presets. Low targets 45 FPS on an HD 620 class iGPU (i5-7200U), so it drops sun shadows (~4 ms on an Iris Xe);
++ *  Ultra assumes a discrete GPU. */
+ export const PRESETS: Record<PresetName, () => PresetValues> = {
+-  low: () => ({ pixelRatio: Math.min(dpr(), 0.75), msaa: 0, bloom: false, ssao: false, shadows: 1024, water: 'simple', characters: 'reduced' }),
++  low: () => ({ pixelRatio: Math.min(dpr(), 0.75), msaa: 0, bloom: false, ssao: false, shadows: 0, water: 'simple', characters: 'reduced' }),
+   medium: () => ({ pixelRatio: Math.min(dpr(), 1), msaa: 2, bloom: true, ssao: false, shadows: 2048, water: 'simple', characters: 'full' }),
+   high: () => ({ pixelRatio: Math.min(dpr(), 1.5), msaa: 4, bloom: true, ssao: true, shadows: 2048, water: 'full', characters: 'full' }),
+   ultra: () => ({ pixelRatio: Math.min(dpr(), 2), msaa: 4, bloom: true, ssao: true, shadows: 4096, water: 'full', characters: 'full' }),

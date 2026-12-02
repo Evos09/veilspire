@@ -1,0 +1,189 @@
+{
+  "_about": "Ren Asagiri, the Cantor (docs/STORY.md). Author: Claude. Scenes start at a named node (story/Chapters.ts runTree(..., node)): gate (chapter 2), duel_intro / duel_again / duel_yield (chapter 5), shore (chapter 8, at dusk, mask in hand), gate_intro / gate_again / gate_fall (chapter 11, the Spire gate: spare or end). Spared, he sweeps the dojo yard and is talked to through the entry rule (yard). Effects: duel_begin, ren_leave, ren_fall, ren_unmask.",
+  "id": "ren",
+  "speaker": "The Cantor",
+  "portrait": null,
+  "entry": [
+    { "if": { "all": [{ "flag": "ren_spared" }, { "step": [6, 7] }] }, "goto": "yard" },
+    { "goto": "idle" }
+  ],
+  "nodes": {
+    "idle": {
+      "lines": ["(He says nothing.)"]
+    },
+    "gate": {
+      "speaker": "A masked swordsman",
+      "lines": [
+        "(A man in black robes waits by the gate. His mask is white lacquer, with no mouth.)",
+        "You're the new student. She always did pick ones who listen.",
+        "Do you know what you're doing to these people, little sibling? Every soul you free, someone has to remember losing them.",
+        "(He turns away before you can answer.)"
+      ],
+      "set": { "met_ren": true },
+      "effect": "ren_leave"
+    },
+    "duel_intro": {
+      "lines": [
+        { "if": { "flag": "met_ren" }, "text": "(The masked swordsman from the Reedwick gate stands in the middle of the trail, his hand resting on his sword.)" },
+        { "if": { "notFlag": "met_ren" }, "text": "(A swordsman in black robes and a white mask with no mouth stands in the middle of the trail.)" },
+        "Turn back. I'm asking."
+      ],
+      "choices": [
+        { "id": "ren_cant", "text": "I can't. Taku needs his forge, and the Caldera needs freeing.", "goto": "duel_draw" },
+        { "id": "ren_who", "text": "Who are you?", "if": { "notFlag": "choice:ren_who" }, "goto": "duel_who" },
+        { "id": "ren_back", "text": "(Turn back.)", "goto": "duel_back" }
+      ]
+    },
+    "duel_who": {
+      "lines": [
+        "The Choir call me their Cantor. Once, someone who listened to her. Like you.",
+        "Go home, little sibling."
+      ],
+      "choices": [
+        { "id": "ren_cant", "text": "I can't. Taku needs his forge, and the Caldera needs freeing.", "goto": "duel_draw" },
+        { "id": "ren_back", "text": "(Turn back.)", "goto": "duel_back" }
+      ]
+    },
+    "duel_back": {
+      "lines": ["Good. Some things should stay asleep."]
+    },
+    "duel_again": {
+      "lines": [
+        "You came back.",
+        "Then you've decided. So have I."
+      ],
+      "choices": [
+        { "id": "ren_again", "text": "Let me pass.", "goto": "duel_draw" },
+        { "id": "ren_back", "text": "(Turn back again.)", "goto": "duel_back" }
+      ]
+    },
+    "duel_draw": {
+      "lines": ["(He draws, slow and clean, the way Hayame taught you to draw.)", "Then I'm done asking."],
+      "effect": "duel_begin"
+    },
+    "duel_yield": {
+      "lines": [
+        "(He lowers his blade.)",
+        "She taught you the same feint. Of course she did.",
+        "The road is yours. I hope you can carry what's at the end of it.",
+        "(He steps back into the smoke of the Caldera, and is gone.)"
+      ],
+      "set": { "duel_ren_1": true },
+      "effect": "ren_leave"
+    },
+    "shore": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(Ren stands at the water's edge beside the lantern post. His mask hangs from his hand. Without it he looks younger than his voice.)",
+        "I come here every year too. I watch her light it from up on the rocks. She never sees me. Or she lets me think so.",
+        "Why does she light it?"
+      ],
+      "choices": [
+        { "id": "ren_told", "text": "For the ones she bound. Every year.", "set": { "told_ren": true, "ren_shore": true }, "goto": "shore_told" },
+        { "id": "ren_silent", "text": "(Say nothing.)", "set": { "ren_silence": true, "ren_shore": true }, "goto": "shore_silent" }
+      ]
+    },
+    "shore_told": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(He is quiet for a long time. The tide comes in over the stones and goes out again.)",
+        "For the ones she bound.",
+        "... Nobody ever lit one for my village. Nobody remembered there was anyone there to light it for.",
+        "(He walks away along the shore into the dusk, the mask still in his hand.)"
+      ],
+      "effect": "ren_leave"
+    },
+    "shore_silent": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(You say nothing. He nods, as if that were an answer too.)",
+        "No. It isn't yours to tell. Light it, little sibling. She'd want someone to.",
+        "(He walks away along the shore into the dusk, the mask still in his hand.)"
+      ],
+      "effect": "ren_leave"
+    },
+    "gate_intro": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(Ren waits in the gateway with his mask on and his sword still in its sheath. Above him the lanterns of the Spire gate are lit for the first time in twenty years.)",
+        "Dusk. She taught us both to be on time.",
+        "You know what's up there. A man who has been alone in a garden for twenty years, with no face and no name. Free him and every name the Pale took comes back at once. Every one. Do you know what that will do to people?",
+        "My mother forgot me. If you go up there, she'll remember. She'll remember that she forgot. I'd rather she never knew."
+      ],
+      "choices": [
+        { "id": "ren_deserve", "text": "They deserve to remember, Ren. So does she.", "goto": "gate_draw" },
+        { "id": "ren_with", "text": "Then come up with me.", "if": { "notFlag": "choice:ren_with" }, "goto": "gate_with" },
+        { "id": "ren_gate_back", "text": "(Turn back.)", "goto": "gate_back" }
+      ]
+    },
+    "gate_with": {
+      "speaker": "Ren Asagiri",
+      "lines": ["... You sound like her. That isn't a compliment, little sibling. Not tonight."],
+      "goto": "gate_draw"
+    },
+    "gate_back": {
+      "speaker": "Ren Asagiri",
+      "lines": ["Then come back tomorrow at dusk. I'll be here. I'm always here."]
+    },
+    "gate_again": {
+      "speaker": "Ren Asagiri",
+      "lines": ["You came back.", "Then let's finish it, one way or the other."],
+      "choices": [
+        { "id": "ren_stand_aside", "text": "Stand aside, Ren.", "goto": "gate_draw" },
+        { "id": "ren_gate_back", "text": "(Turn back again.)", "goto": "gate_back" }
+      ]
+    },
+    "gate_draw": {
+      "speaker": "Ren Asagiri",
+      "lines": ["(He draws, the same clean draw as on the forge road. This time he holds nothing back.)"],
+      "effect": "duel_begin"
+    },
+    "gate_fall": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(Ren's guard drops. He lets the point of his sword fall to the stones and stands there, breathing hard. A crack runs down his mask from brow to chin.)",
+        "There. You've won. She'd be proud of you. She'd never say so.",
+        "Go on, then. One way or the other."
+      ],
+      "choices": [
+        { "id": "ren_spare", "text": "Remember them with me.", "set": { "ren_spared": true }, "goto": "gate_spare" },
+        { "id": "ren_end", "text": "(End it.)", "set": { "ren_ended": true }, "goto": "gate_end" }
+      ]
+    },
+    "gate_spare": {
+      "speaker": "Ren Asagiri",
+      "lines": ["(He looks at you for a long time. Then he takes off the cracked mask and lets it fall.)"],
+      "effect": "ren_unmask",
+      "goto": "gate_spare_go"
+    },
+    "gate_spare_go": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "Remember them with you.",
+        "... All right. All right. I don't know how. You'll have to show me.",
+        "(He sheathes his sword and walks down the trail toward Emberhearth without looking back.)"
+      ],
+      "effect": "ren_leave"
+    },
+    "gate_end": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        "(He closes his eyes before your blade comes down.)",
+        "Thank you, little sibling.",
+        "(The lanterns of the gate flicker once, and burn on.)"
+      ],
+      "effect": "ren_fall"
+    },
+    "yard": {
+      "speaker": "Ren Asagiri",
+      "lines": [
+        { "if": { "notFlag": "talked_yard" }, "text": "(Ren is sweeping the dojo yard. Without the mask his face is thin and tired and very ordinary.)" },
+        { "if": { "notFlag": "talked_yard" }, "text": "She has me sweeping again. Twenty years, and the yard still gets leaves." },
+        { "if": { "notFlag": "talked_yard" }, "text": "My mother's name is Asagiri Tomoe. She makes pickles that could strip lacquer. I remembered it the moment you freed him, halfway down the trail. All of it, at once. I sat down in the road and couldn't get up for an hour." },
+        { "if": { "notFlag": "talked_yard" }, "text": "It hurts. You were right that it would. You were right that it was worth it. Don't tell her I said that." },
+        { "if": { "flag": "talked_yard" }, "text": "(He leans on the broom.) Leaves don't stop, little sibling. I think that's the point of them." }
+      ],
+      "set": { "talked_yard": true }
+    }
+  }
+}

@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Veilspire Visual Asset Catalog</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171c26; --card: #1d2432; --border: #2a3447;
+    --text: #e8eef7; --muted: #8b9bb4; --accent: #e5a94c; --ok: #4ec98a; --warn: #e06c60;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 20; background: rgba(15,18,24,0.95); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); padding: 14px 20px; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; justify-content: space-between; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; color: var(--accent); }
+  .stats { display: flex; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .stats b { color: var(--text); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  input, select { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 7px 11px; border-radius: 6px; font-size: 13px; }
+  input { min-width: 260px; flex: 1; max-width: 440px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pill { background: var(--panel); border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; border-radius: 99px; font-size: 12px; cursor: pointer; }
+  .pill.active { background: var(--accent); color: #12151c; border-color: var(--accent); font-weight: 600; }
+  main { padding: 16px 20px 60px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer; transition: transform .12s, border-color .12s; display: flex; flex-direction: column; }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .thumb { height: 145px; background: #10141c; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.hdri img { object-fit: contain; }
+  .nothumb { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .badges { position: absolute; top: 6px; left: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
+  .badge { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: rgba(10,14,20,0.82); color: var(--text); text-transform: uppercase; }
+  .badge.imp { background: var(--ok); color: #0b1610; }
+  .badge.dup { background: #a87c32; color: #111; }
+  .badge.err { background: var(--warn); color: #fff; }
+  .meta { padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  .more { margin: 22px auto 0; display: block; padding: 10px 26px; background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .more:hover { border-color: var(--accent); color: var(--accent); }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  #modal.show { display: flex; }
+  .sheet { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; max-width: 680px; width: 100%; overflow: hidden; }
+  .sheet img { width: 100%; max-height: 300px; object-fit: contain; background: #0c0f15; display: block; }
+  .sheetBody { padding: 16px 20px; font-size: 13px; line-height: 1.5; }
+  .sheetBody h2 { margin: 0 0 8px; font-size: 17px; color: var(--accent); }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; margin-top: 8px; }
+  .kv b { color: var(--muted); font-weight: 500; }
+  code { background: #0d1017; padding: 2px 6px; border-radius: 4px; font-size: 12px; word-break: break-all; }
+  .closeBtn { float: right; background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>VEILSPIRE · VISUAL ASSET CATALOG</h1>
+    <div class="stats" id="stats">Loading catalog_data.json…</div>
+  </div>
+  <div class="controls">
+    <input id="q" type="search" placeholder="Search assets (e.g. moss, rock, pine, torii, lantern, roof, barrel, sunset)..." />
+    <select id="src"><option value="">All Sources</option></select>
+    <select id="type"><option value="">All Types</option></select>
+    <select id="status">
+      <option value="">All Status</option>
+      <option value="imported">Imported into Game</option>
+      <option value="thumb">Has Thumbnail</option>
+      <option value="dup">Duplicates</option>
+      <option value="issue">Has Issues</option>
+    </select>
+    <select id="sort">
+      <option value="name">Sort: Name</option>
+      <option value="size">Sort: Largest First</option>
+      <option value="imported">Sort: Imported First</option>
+    </select>
+  </div>
+  <div class="pills" id="cats"></div>
+</header>
+<main>
+  <div id="count" style="font-size:12px;color:var(--muted);margin-bottom:10px;"></div>
+  <div class="grid" id="grid"></div>
+  <button class="more" id="more" style="display:none;">Load More Assets</button>
+</main>
+<div id="modal" onclick="if(event.target===this)this.classList.remove('show')">
+  <div class="sheet" id="sheet"></div>
+</div>
+<script>
+let DATA = null, FILTERED = [], SHOWN = 0, ACTIVE_CAT = '';
+const PAGE = 120;
+const fmtSize = b => b > 1e9 ? (b/1e9).toFixed(2)+' GB' : b > 1e6 ? (b/1e6).toFixed(1)+' MB' : b > 1e3 ? (b/1e3).toFixed(0)+' KB' : b+' B';
+
+async function init() {
+  const res = await fetch('catalog_data.json', { cache: 'no-store' });
+  DATA = await res.json();
+  const S = DATA.summary;
+  document.getElementById('stats').innerHTML =
+    `<span><b>${S.total.toLocaleString()}</b> assets</span>` +
+    `<span><b>${S.thumbnails.toLocaleString()}</b> thumbnails</span>` +
+    `<span><b>${S.imported}</b> imported</span>` +
+    `<span><b>${S.duplicates}</b> duplicates</span>` +
+    `<span><b>${S.issues}</b> issues</span>` +
+    `<span><b>${S.totalGB} GB</b> library</span>` +
+    `<span>Updated ${DATA.generatedAt}</span>`;
+
+  const srcSel = document.getElementById('src');
+  for (const [k, v] of Object.entries(S.bySource)) srcSel.innerHTML += `<option value="${k}">${k} (${v})</option>`;
+  const typeSel = document.getElementById('type');
+  for (const [k, v] of Object.entries(S.byType)) typeSel.innerHTML += `<option value="${k}">${k} (${v})</option>`;
+
+  const cats = document.getElementById('cats');
+  cats.innerHTML = `<button class="pill active" data-cat="">All (${S.total})</button>` +
+    Object.entries(S.byCategory).map(([k, v]) => `<button class="pill" data-cat="${k}">${k} (${v})</button>`).join('');
+  cats.addEventListener('click', e => {
+    const b = e.target.closest('.pill'); if (!b) return;
+    cats.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+    b.classList.add('active'); ACTIVE_CAT = b.dataset.cat; applyFilter();
+  });
+  for (const id of ['q', 'src', 'type', 'status', 'sort']) {
+    document.getElementById(id).addEventListener('input', applyFilter);
+  }
+  document.getElementById('more').addEventListener('click', renderMore);
+  applyFilter();
+}
+
+function applyFilter() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const src = document.getElementById('src').value;
+  const tp = document.getElementById('type').value;
+  const st = document.getElementById('status').value;
+  const sort = document.getElementById('sort').value;
+  FILTERED = DATA.assets.filter(a => {
+    if (ACTIVE_CAT && a.category !== ACTIVE_CAT) return false;
+    if (src && a.source !== src) return false;
+    if (tp && a.type !== tp) return false;
+    if (st === 'imported' && !a.imported) return false;
+    if (st === 'thumb' && !a.thumb) return false;
+    if (st === 'dup' && !a.duplicateOf) return false;
+    if (st === 'issue' && !(a.issues && a.issues.length)) return false;
+    if (q && !(a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q) || a.category.includes(q))) return false;
+    return true;
+  });
+  if (sort === 'size') FILTERED.sort((a, b) => (b.size || 0) - (a.size || 0));
+  else if (sort === 'imported') FILTERED.sort((a, b) => (b.imported ? 1 : 0) - (a.imported ? 1 : 0) || a.name.localeCompare(b.name));
+  else FILTERED.sort((a, b) => a.name.localeCompare(b.name));
+  document.getElementById('grid').innerHTML = '';
+  SHOWN = 0;
+  document.getElementById('count').textContent = `Showing ${FILTERED.length.toLocaleString()} matching assets`;
+  renderMore();
+}
+
+function renderMore() {
+  const grid = document.getElementById('grid');
+  const end = Math.min(FILTERED.length, SHOWN + PAGE);
+  const frag = document.createDocumentFragment();
+  for (let i = SHOWN; i < end; i++) {
+    const a = FILTERED[i];
+    const div = document.createElement('div');
+    div.className = 'card';
+    div.onclick = () => showModal(a);
+    const badges =
+      `<span class="badge">${a.source}</span>` +
+      (a.imported ? `<span class="badge imp">Imported</span>` : '') +
+      (a.duplicateOf ? `<span class="badge dup">Dup</span>` : '') +
+      (a.issues && a.issues.length ? `<span class="badge err">Issue</span>` : '');
+    const thumb = a.thumb
+      ? `<img loading="lazy" src="${a.thumb}" alt="${a.name}" />`
+      : `<div class="nothumb">${a.type} · ${a.format}</div>`;
+    const extra = a.stats && a.stats.tris ? `${a.stats.tris.toLocaleString()} tris` : a.dims ? `${a.dims[0]}×${a.dims[1]}` : fmtSize(a.size || 0);
+    div.innerHTML = `<div class="thumb ${a.type}">${thumb}<div class="badges">${badges}</div></div>
+      <div class="meta"><div class="title" title="${a.name}">${a.name}</div><div class="sub"><span>${a.category}</span><span>${extra}</span></div></div>`;
+    frag.appendChild(div);
+  }
+  grid.appendChild(frag);
+  SHOWN = end;
+  document.getElementById('more').style.display = SHOWN < FILTERED.length ? 'block' : 'none';
+}
+
+function showModal(a) {
+  const s = document.getElementById('sheet');
+  s.innerHTML =
+    (a.thumb ? `<img src="${a.thumb}" alt="${a.name}" />` : '') +
+    `<div class="sheetBody">
+      <button class="closeBtn" onclick="document.getElementById('modal').classList.remove('show')">Close</button>
+      <h2>${a.name}</h2>
+      <div class="kv">
+        <b>ID</b><code>${a.id}</code>
+        <b>Source / Type</b><span>${a.source} · ${a.type} (${a.format})</span>
+        <b>Category</b><span>${a.category}</span>
+        <b>File Size</b><span>${fmtSize(a.size || 0)}</span>
+        <b>Path</b><code>dropbox/${a.path}</code>
+        ${a.dims ? `<b>Dimensions</b><span>${a.dims[0]} × ${a.dims[1]}</span>` : ''}
+        ${a.maps ? `<b>PBR Maps</b><span>${a.maps.join(', ')}</span>` : ''}
+        ${a.stats ? `<b>Geometry</b><span>${(a.stats.tris||0).toLocaleString()} tris · ${(a.stats.verts||0).toLocaleString()} verts · ${a.stats.meshes||0} meshes</span>` : ''}
+        ${a.contents ? `<b>Archive Files</b><span>${a.fileCount} files (${a.contents.join(', ')})</span>` : ''}
+        ${a.imported ? `<b>Imported As</b><span style="color:var(--ok)">${JSON.stringify(a.imported)}</span>` : ''}
+        ${a.duplicateOf ? `<b>Duplicates</b><span>${a.duplicateOf.join(', ')}</span>` : ''}
+        ${a.issues && a.issues.length ? `<b>Issues</b><span style="color:var(--warn)">${a.issues.join('; ')}</span>` : ''}
+      </div>
+    </div>`;
+  document.getElementById('modal').classList.add('show');
+}
+init();
+</script>
+</body>
+</html>

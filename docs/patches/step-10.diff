@@ -1,0 +1,208 @@
+diff --git a/index.html b/index.html
+index 1cca87d..ee64a78 100644
+--- a/index.html
++++ b/index.html
+@@ -74,6 +74,19 @@
+   #chatLog div.old { opacity: 0; }
+   #chatLog b { color: var(--gold); font-weight: 600; }
+   #chatInput { display: none; width: 100%; margin-top: 6px; padding: 7px 9px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.25); color: var(--ink); font: inherit; pointer-events: auto; }
++  #journal { position: fixed; inset: 5vh 5vw; z-index: 16; display: none; gap: 24px; padding: 22px 28px; background: rgba(12,10,8,.93); border: 1px solid rgba(232,194,106,.35); border-radius: 4px; color: var(--ink); }
++  #journal.show { display: flex; }
++  #journal .jCol { flex: 1; min-width: 0; overflow-y: auto; }
++  #journal h2 { margin: 0 0 12px; font: 400 26px Georgia, serif; letter-spacing: .3em; color: var(--gold); }
++  #journal h3 { margin: 18px 0 6px; font: 600 14px Georgia, serif; letter-spacing: .12em; color: var(--gold); text-transform: uppercase; }
++  #journal .jNow { padding: 10px 14px; border-left: 3px solid var(--gold); background: rgba(232,194,106,.08); }
++  #journal .jNow p { margin: 4px 0 0; }
++  #journal .jDist { color: var(--dim); font-size: 13px; }
++  #journal ul, #journal ol { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
++  #journal li.dim { color: var(--dim); list-style: none; margin-left: -20px; }
++  #journal .jMap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
++  #journal .jMap canvas { width: min(560px, 60vh); height: min(560px, 60vh); border: 1px solid rgba(255,255,255,.15); }
++  #journal .hint { color: var(--dim); font-size: 12px; }
+   #mapOverlay { position: fixed; inset: 0; background: rgba(8,8,10,.8); display: none; align-items: center; justify-content: center; z-index: 15; flex-direction: column; gap: 8px; }
+   #mapOverlay.show { display: flex; }
+   #fullmap { width: min(86vh, 92vw); height: min(86vh, 92vw); border: 1px solid rgba(255,255,255,.2); }
+@@ -201,7 +214,7 @@
+     <select id="gfxQ" title="Graphics preset (O in game for details)"><option value="low">Graphics: Low</option><option value="medium">Graphics: Medium</option><option value="high">Graphics: High</option><option value="ultra">Graphics: Ultra</option><option value="custom" disabled>Graphics: Custom</option></select>
+   </div>
+   <button id="playBtn">ENTER</button>
+-  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · X draw / sheathe · R eat · E inventory · F talk · M map · O graphics · Enter chat</div>
++  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · X draw / sheathe · R eat · E inventory · F talk · M map · J journal · O graphics · Enter chat</div>
+ </div>
+ 
+ <div id="hud" class="fade">
+diff --git a/src/main.ts b/src/main.ts
+index ea9dbb9..fb456bd 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -22,6 +22,7 @@ import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js
+ import { updateCharacterLOD, setCharacterDetail } from './render/CharacterLOD.js';
+ import { MobLOD } from './world/MobLOD.js';
+ import { Interiors } from './world/Interiors.js';
++import { Journal } from './ui/Journal.js';
+ 
+ declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+ const START = SPAWN!; // data/world.js marks exactly one town as the start
+@@ -147,11 +148,11 @@ const hud = {
+  * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
+  */
+ interface VeilState {
+-  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any; interiors: any;
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any; interiors: any; journal: any;
+   glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
+   region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
+ }
+-const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null, interiors: null,
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null, interiors: null, journal: null,
+   glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+ const timeU = { value: 0 };
+ 
+@@ -224,6 +225,10 @@ async function build() {
+   state.player.hp = state.player.maxHp;
+   state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
+   // door triggers + interior rooms of the generated buildings (world/Interiors.ts, roadmap step 8)
++  // quest journal (J): objective, choices, completed objectives, map with quest pins (ui/Journal.ts, roadmap step 10)
++  state.journal = new Journal({ story: state.story, player: state.player, drawMap: (c: HTMLCanvasElement) => {
++    const g = c.getContext('2d')!; g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.1);
++  } });
+   state.interiors = new Interiors({ post, world: scene, player: state.player, toast: (t: string, c?: string) => hud.toast(t, c) }, state.places.userData.doors ?? []);
+   buildMaps();
+   setLoad('Ready', 1);
+@@ -310,6 +315,11 @@ function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+   const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
+   g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
+   if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
++  for (const pin of state.journal?.pins() ?? []) { // completed quest locations (journal pins)
++    const x = toMap(pin.p[0], size), y = toMap(pin.p[1], size);
++    g.strokeStyle = pin.color; g.lineWidth = 2 * Math.max(1, scale * 0.8); g.beginPath();
++    g.moveTo(x - 4 * scale, y); g.lineTo(x - scale, y + 3.5 * scale); g.lineTo(x + 5 * scale, y - 4 * scale); g.stroke();
++  }
+   if (state.quest?.p) { // objective marker
+     const qx = toMap(state.quest.p[0], size), qy = toMap(state.quest.p[1], size);
+     g.strokeStyle = '#ffd24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(qx, qy - 9 * scale); g.lineTo(qx + 7 * scale, qy); g.lineTo(qx, qy + 9 * scale); g.lineTo(qx - 7 * scale, qy); g.closePath(); g.stroke();
+@@ -374,6 +384,10 @@ addEventListener('keydown', e => {
+     const show = e.code === 'KeyO' ? !gfx.open : false; gfx.toggle(show); P.uiOpen = show; P.keys.clear();
+     if (show) document.exitPointerLock?.(); else (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
+   }
++  else if ((e.code === 'KeyJ' || (e.code === 'Escape' && state.journal.open)) && !P.typing && (!P.uiOpen || state.journal.open)) { // journal
++    const show = e.code === 'KeyJ' ? !state.journal.open : false; state.journal.toggle(show);
++    if (!show) (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
++  }
+   else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
+ });
+ 
+diff --git a/src/story/Story.js b/src/story/Story.js
+index 3a0d50c..cd9404f 100644
+--- a/src/story/Story.js
++++ b/src/story/Story.js
+@@ -156,7 +156,14 @@ export class Story {
+       : this.runTree('townsfolk', { speaker: npc.name, rumour: npc.line, npc: npc.id, model: npc.portrait ?? '' });
+     if (!ok) this.say(npc.name, [npc.line ?? '...']); // no tree: the old one-line behaviour
+   }
+-  set(step) { this.st.step = step; this.inv.save(); this.hud.quest(this.objective()); }
++  set(step) {
++    const S = this.st;
++    if (step > S.step) { // the objective just completed goes into the journal's history (ui/Journal.ts)
++      const o = this.objective();
++      (S.history ??= []).push({ step: S.step, title: o.title, text: o.text, p: o.p ?? null, t: Date.now() });
++    }
++    S.step = step; this.inv.save(); this.hud.quest(this.objective());
++  }
+ 
+   // ---------------------------------------------------------------- quest hooks
+   onKill(mob) {
+diff --git a/src/ui/Journal.ts b/src/ui/Journal.ts
+new file mode 100644
+index 0000000..c92c51a
+--- /dev/null
++++ b/src/ui/Journal.ts
+@@ -0,0 +1,89 @@
++/**
++ * Quest journal (J): the current objective, the choices made in conversation, the completed objectives and a map
++ * with quest pins.
++ * Author: Claude (roadmap step 10).
++ *
++ * The objective comes from Story.objective(). Completed objectives come from story.history, which Story.set()
++ * appends to on every step (saved with the rest of the story). Earlier saves have no history, so the chapters
++ * before the current step are listed from CHAPTERS instead. The map reuses main.ts's own minimap drawing
++ * (drawMarkers), which also draws this journal's pins(). That way quest pins appear on the minimap and the M map too.
++ */
++import { TREES } from '../story/DialogueTree.js';
++
++/** A map pin: world [x, z], colour and optional label; `done` pins are drawn as ticks. */
++export interface Pin { p: [number, number]; color: string; label?: string; done?: boolean }
++/** One completed objective, as saved in story.history. */
++export interface HistoryEntry { step: number; title: string; text: string; p?: [number, number] | null; t?: number }
++
++export interface JournalHost {
++  story: any; // story/Story.js: st (saved story), objective()
++  player: any; // player/Player.js: pos, uiOpen, keys
++  /** Draw the world map with all markers (and this journal's pins) onto `canvas`. */
++  drawMap(canvas: HTMLCanvasElement): void;
++}
++
++/** Chapter names for steps completed before the journal existed (saves without story.history). */
++const CHAPTERS = ['Spoke with Master Hayame', 'The Ember Trial: five creatures slain', 'Reported the trial to Hayame',
++  'Freed the nine Wardens', 'Heard Hayame\'s confession', 'Freed the Shogun', 'Told Hayame the Shogun is free'];
++
++export class Journal {
++  private el: HTMLElement;
++  private map: HTMLCanvasElement;
++  private host: JournalHost;
++  private choiceText = new Map<string, string>();
++
++  constructor(host: JournalHost, parent: HTMLElement = document.body) {
++    this.host = host;
++    for (const t of Object.values(TREES)) for (const n of Object.values(t.nodes)) for (const c of n.choices ?? []) {
++      if ((c.goto || c.set || c.effect) && !this.choiceText.has(c.id)) this.choiceText.set(c.id, c.text); // skip plain exits ("Farewell.")
++    }
++    this.el = document.createElement('div'); this.el.id = 'journal';
++    this.el.innerHTML = `<div class="jCol"><h2>JOURNAL</h2><section class="jNow"></section><h3>Choices</h3><ul class="jChoices"></ul>
++      <h3>Completed</h3><ol class="jDone"></ol><p class="hint">J or Esc to close</p></div>
++      <div class="jMap"><canvas width="560" height="560"></canvas><p class="hint">&#9670; objective &middot; &#10003; completed &middot; red: Warden arenas</p></div>`;
++    parent.append(this.el);
++    this.map = this.el.querySelector('canvas')!;
++  }
++
++  get open() { return this.el.classList.contains('show'); }
++
++  /** Show / hide the journal (releases the pointer lock and freezes the player while open). */
++  toggle(show = !this.open) {
++    this.el.classList.toggle('show', show);
++    const P = this.host.player; P.uiOpen = show; P.keys.clear();
++    if (show) { document.exitPointerLock?.(); this.refresh(); }
++  }
++
++  /** Completed objectives, oldest first (reconstructed chapter names for saves from before the journal). */
++  history(): HistoryEntry[] {
++    const S = this.host.story.st, h: HistoryEntry[] = S.history ?? [];
++    const known = new Set(h.map(e => e.step));
++    const old = CHAPTERS.slice(0, S.step).map((title, step) => ({ step, title, text: '' })).filter(e => !known.has(e.step));
++    return [...old, ...h];
++  }
++
++  /** Pins for the maps: completed objectives that had a place (ticks). The current objective is drawn by main.ts. */
++  pins(): Pin[] {
++    const seen = new Set<string>(), out: Pin[] = [];
++    for (const e of this.history()) {
++      if (!e.p || seen.has(String(e.p))) continue;
++      seen.add(String(e.p)); out.push({ p: e.p, color: '#9ad8a8', label: e.title, done: true });
++    }
++    return out;
++  }
++
++  /** Redraw the panel's text and map. */
++  refresh() {
++    const S = this.host.story, q = S.objective(), P = this.host.player;
++    const dist = q.p ? ` <span class="jDist">${Math.round(Math.hypot(q.p[0] - P.pos.x, q.p[1] - P.pos.z))} m</span>` : '';
++    this.el.querySelector('.jNow')!.innerHTML = `<b>${esc(q.title)}</b><p>${esc(q.text)}${dist}</p>`;
++    const flags = S.st.flags ?? {};
++    const choices = Object.keys(flags).filter(k => k.startsWith('choice:') && flags[k]).map(k => this.choiceText.get(k.slice(7))).filter(Boolean) as string[];
++    this.el.querySelector('.jChoices')!.innerHTML = choices.length ? choices.map(c => `<li>&ldquo;${esc(c)}&rdquo;</li>`).join('') : '<li class="dim">None yet.</li>';
++    const done = this.history().slice().reverse();
++    this.el.querySelector('.jDone')!.innerHTML = done.length ? done.map(e => `<li><b>${esc(e.title)}</b>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</li>`).join('') : '<li class="dim">Nothing yet.</li>';
++    this.host.drawMap(this.map);
++  }
++}
++
++const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

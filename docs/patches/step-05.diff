@@ -1,0 +1,1137 @@
+diff --git a/index.html b/index.html
+index 862a3a4..d0fab40 100644
+--- a/index.html
++++ b/index.html
+@@ -4,6 +4,7 @@
+ <meta charset="utf-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1" />
+ <title>Veilspire</title>
++<link rel="icon" href="data:,"/><!-- no favicon file: stops the browser requesting /favicon.ico (a 404 in the console) -->
+ <style>
+   :root { --ink: #f2ede4; --dim: rgba(242,237,228,.6); --gold: #e8c26a; --red: #d8323a; }
+   * { box-sizing: border-box; }
+diff --git a/public/assets/dot.png b/public/assets/dot.png
+new file mode 100644
+index 0000000..116e47e
+Binary files /dev/null and b/public/assets/dot.png differ
+diff --git a/src/main.ts b/src/main.ts
+index abbb108..bf0ea3a 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,478 +1,480 @@
+-import * as THREE from 'three';
+-import { Sky } from 'three/addons/objects/Sky.js';
+-import { WORLD, REGIONS, TOWNS, BOSS_SITES, SPAWN } from './data/world.js';
+-import { MOBS } from './data/mobs.js';
+-import { TITLE } from './data/story.js';
+-import { loadLand, Terrain, detailTextures, makeOcean, makeClouds } from './world/Land.js';
+-import { makeNightSky } from './world/NightSky.js';
+-import { Grass } from './world/Grass.js';
+-import { Flora } from './world/Flora.js';
+-import { buildPlaces, SPIRE } from './world/Places.js';
+-import { spawnMobs } from './world/Mobs.js';
+-import { loadManifest, preload, asset, assetFailed, assetFailures, onAssetFailure, loadTexture, loadTextureAsync, loadGLB, loadGLTF } from './world/Assets.js';
+-import { Player, loadRig, setCloak } from './player/Player.js';
+-import { Inventory } from './player/Inventory.js';
+-import { Combat } from './player/Combat.js';
+-import { InventoryUI } from './ui/InventoryUI.js';
+-import { Story } from './story/Story.js';
+-import { Net } from './net/Net.js';
+-import { Post } from './render/Post.js';
+-import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
+-import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js';
+-
+-declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+-const START = SPAWN!; // data/world.js marks exactly one town as the start
+-const mobInfo = (id: string) => (MOBS as Record<string, { name: string; level: number }>)[id];
+-
+-/** DOM lookup for the fixed HUD elements declared in index.html (they always exist, so the result is non-null). */
+-const $ = (id: string): any => document.getElementById(id);
+-const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
+-let loadT0 = performance.now(), loadStep = '';
+-const setLoad = (msg: string, k?: number) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
+-const nextFrame = () => new Promise(r => setTimeout(r, 16)); // lets the loading bar paint; not tied to rAF, which pauses in background tabs
+-document.querySelectorAll('.logo').forEach(e => { e.textContent = TITLE.name; });
+-$('title').querySelector('.sub').textContent = TITLE.sub;
+-
+-// ------------------------------------------------------------------ renderer / scene
+-const canvas: HTMLCanvasElement = $('view');
+-// antialias covers the default framebuffer (the final post blit); the 3D scene itself gets 4x MSAA in Post.sceneRT
+-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+-renderer.setSize(innerWidth, innerHeight);
+-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+-renderer.toneMappingExposure = 0.5;
+-renderer.shadowMap.enabled = true;
+-renderer.shadowMap.type = THREE.PCFShadowMap;
+-
+-const scene = new THREE.Scene();
+-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.3, 16000);
+-const post = new Post(renderer, scene, camera);
+-
+-const sky = new Sky(); sky.scale.setScalar(12000); scene.add(sky);
+-const nightSky = makeNightSky(); scene.add(nightSky);
+-const clouds = makeClouds(); scene.add(clouds);
+-const sun = new THREE.DirectionalLight('#ffe2b0', 3); // the sun by day, the moon by night
+-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 800 });
+-sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.5;
+-const hemi = new THREE.HemisphereLight('#c8d8f0', '#5a4a30', 0.8);
+-scene.add(sun, sun.target, hemi);
+-const ocean = makeOcean(); scene.add(ocean);
+-
+-// ------------------------------------------------------------------ graphics presets (ui/GraphicsSettings.ts)
+-// The preset (auto-picked from the GPU on first run, O to change) sets render scale, MSAA, bloom, SSAO and the
+-// shadow-map size; dynamic resolution then trims the render scale to hold the target frame rate.
+-function applyGraphics(o: GraphicsOptions, pixelRatio: number) {
+-  renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
+-  post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao }); post.setSize(innerWidth, innerHeight);
+-  sun.castShadow = o.shadows > 0;
+-  if (o.shadows > 0 && sun.shadow.mapSize.x !== o.shadows) { sun.shadow.mapSize.set(o.shadows, o.shadows); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+-}
+-const gfx = new GraphicsSettings(renderer, applyGraphics);
+-gfx.mountPanel(document.body);
+-gfx.applyNow();
+-
+-// ------------------------------------------------------------------ ambient particles (per region)
+-/** Ambient particle look for one region (see REGIONS[].particles in data/world.js). */
+-interface ParticleCfg { color: string; size: number; fall: number; drift: number; glow?: boolean; wind?: boolean }
+-const PARTICLES: Record<string, ParticleCfg> = {
+-  pollen: { color: '#fff0b0', size: 0.025, fall: -0.1, drift: 0.8 }, fireflies: { color: '#c8ff6a', size: 0.22, fall: 0, drift: 0.8, glow: true },
+-  leaves: { color: '#e8802a', size: 0.25, fall: 1.2, drift: 1.4 }, glints: { color: '#e0f4ff', size: 0.14, fall: -0.05, drift: 0.3, glow: true },
+-  embers: { color: '#ff7a2a', size: 0.18, fall: -2.2, drift: 1, glow: true }, snow: { color: '#ffffff', size: 0.2, fall: 2.5, drift: 1 },
+-  dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
+-  sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
+-};
+-const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
+-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+-const PN = 1200, PBOX = 70;
+-const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
+-const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
+-const particles = new THREE.Points(pGeo, pMat); particles.frustumCulled = false; scene.add(particles);
+-let pCfg: ParticleCfg = PARTICLES.pollen, pKind: string | null = null;
+-function setParticles(kind: string) {
+-  if (pKind === kind) return;
+-  pKind = kind; pCfg = PARTICLES[kind] || PARTICLES.pollen;
+-  pMat.color.set(pCfg.color); pMat.size = pCfg.size; pMat.blending = pCfg.glow ? THREE.AdditiveBlending : THREE.NormalBlending; pMat.needsUpdate = true;
+-}
+-function updateParticles(t: number, dt: number, c: THREE.Vector3) {
+-  const a = pGeo.attributes.position.array as Float32Array, h = PBOX / 2, cc = [c.x, c.y, c.z];
+-  for (let i = 0; i < PN; i++) {
+-    const k = i * 3;
+-    a[k] += Math.sin(t * 0.5 + i) * pCfg.drift * dt + (pCfg.wind ? pCfg.drift * dt : 0);
+-    a[k + 1] -= pCfg.fall * dt * (0.6 + (i % 7) / 10);
+-    a[k + 2] += Math.cos(t * 0.4 + i * 1.3) * pCfg.drift * dt;
+-    for (let j = 0; j < 3; j++) { const lim = j === 1 ? h * 0.5 : h, d = a[k + j] - cc[j]; if (d > lim) a[k + j] -= lim * 2; else if (d < -lim) a[k + j] += lim * 2; }
+-  }
+-  pGeo.attributes.position.needsUpdate = true;
+-}
+-
+-// ------------------------------------------------------------------ HUD (used by combat + story)
+-let toastTimer = 0, bannerTimer = 0;
+-/** Quest objective shown in the HUD (see Story.objective()); p is an optional [x, z] world marker. */
+-interface Quest { title: string; text: string; p?: [number, number] | null }
+-const hud = {
+-  fxLayer: $('fx'),
+-  toast(text: string, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
+-  loot(text: string, color: string) {
+-    const d = document.createElement('div'); d.textContent = text; d.style.color = color; $('loot').prepend(d);
+-    while ($('loot').children.length > 7) $('loot').lastChild.remove();
+-    setTimeout(() => d.classList.add('old'), 3500); setTimeout(() => d.remove(), 5000);
+-  },
+-  banner(h: string, sub: string) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
+-  boss(b: { name: string; f: number } | null) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
+-  hurt() { const el = $('hurtFlash'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
+-  death(by?: string) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
+-  respawned(town: string) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
+-  quest(q: Quest) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
+-};
+-
+-// ------------------------------------------------------------------ world build
+-/**
+- * Everything the game loop works on. World systems are created in build() and are only read after it has
+- * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
+- */
+-interface VeilState {
+-  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
+-  glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
+-  region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
+-}
+-const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
+-  glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+-const timeU = { value: 0 };
+-
+-// ------------------------------------------------------------------ asset failure notice (loading + title screens)
+-/** Show / refresh the small non-fatal "some assets failed" notice while loading and on the title (hidden once playing). */
+-function assetNotice() {
+-  const el = $('assetNote'), n = assetFailures.length;
+-  el.classList.toggle('show', n > 0 && !state.started);
+-  if (!n) return;
+-  el.textContent = `Some assets failed to load — using placeholders (${n})`;
+-  el.title = assetFailures.map(f => `${f.kind}: ${f.path}`).join('\n');
+-}
+-onAssetFailure(assetNotice);
+-/** build() failed with nothing left to fall back to (e.g. the terrain bake): say so on the loading screen instead of hanging. */
+-function loadFailed(e: unknown): false {
+-  console.error('Veilspire failed to load', e);
+-  const m = $('loadMsg'); m.textContent = 'The world failed to load — see the browser console (F12), then reload'; m.classList.add('error');
+-  return false;
+-}
+-
+-// Every awaited load below is guarded: a failed asset is logged (console.error, naming it) and replaced by its
+-// procedural version / placeholder, so only a failed terrain bake stops the game (see loadFailed()).
+-async function build() {
+-  // baked HDR sky light (render/Environment.ts), loaded in parallel and never awaited (an optional asset must not hold up
+-  // the world); never rejects (null = failed). It lights the world until the first live-sky capture (refreshEnv), or
+-  // from whenever it arrives if that capture has already failed.
+-  void loadHDREnvironment(renderer, pmrem).then(tex => { if (tex && (!envRT || envMode === 'hdr')) useHDREnv(); });
+-  let manifest: Record<string, any> = {};
+-  try { manifest = await loadManifest(); } // resolves to {} itself on failure; guarded anyway
+-  catch (e) { assetFailed('manifest', 'assets/manifest.json', e, 'continuing without it'); }
+-  if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
+-  // models: one failing category never blocks the others (and each resolves with whatever did load)
+-  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig()]);
+-  const [buildingGLB, floraGLB] = loads.map((r, i) => {
+-    if (r.status === 'fulfilled') return r.value;
+-    assetFailed(['building models', 'flora models', 'character models'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/'][i], r.reason, 'using the procedural versions');
+-    return {};
+-  });
+-  setLoad('Dreaming the continent…', 0);
+-  try { state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6)); }
+-  catch (e) { throw new Error('the terrain bake failed (src/world/Land.js loadLand) and the world cannot exist without it', { cause: e }); }
+-  setLoad('Raising terrain…', 0.62); await nextFrame();
+-  state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
+-  setLoad('Growing grass…', 0.7); await nextFrame();
+-  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
+-  setLoad('Planting forests…', 0.75); await nextFrame();
+-  try { state.flora = new Flora(state.land, timeU, floraGLB); } // a model that loaded but can't be instanced: all-procedural flora
+-  catch (e) { assetFailed('flora models', 'assets/flora/', e, 'rebuilding with procedural flora'); state.flora = new Flora(state.land, timeU, {}); }
+-  scene.add(state.flora.group);
+-  setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
+-  try { state.places = buildPlaces(state.land, state.glowMats, buildingGLB); }
+-  catch (e) { assetFailed('building models', 'assets/buildings/', e, 'rebuilding with procedural buildings'); state.glowMats.length = 0; state.places = buildPlaces(state.land, state.glowMats, {}); }
+-  scene.add(state.places);
+-  setLoad('Waking the creatures…', 0.94); await nextFrame();
+-  state.mobs = spawnMobs(state.land); scene.add(state.mobs.group);
+-  state.player = new Player(state.land, camera, canvas);
+-  state.player.colliders = state.places.userData.colliders;
+-  scene.add(state.player.model);
+-  // start in Emberhearth's plaza near Master Hayame
+-  state.player.spawn(START.p[0] + 4, START.p[1] - 26);
+-  state.player.camYaw = 0; state.player.facing = state.player.yaw = Math.PI;
+-  state.net = new Net(scene);
+-  state.inv = new Inventory();
+-  state.story = new Story({ scene, land: state.land, player: state.player, inv: state.inv, hud, getName: () => store.get('veil.name', 'Wanderer') });
+-  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
+-  state.player.hp = state.player.maxHp;
+-  state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
+-  buildMaps();
+-  setLoad('Ready', 1);
+-  console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
+-}
+-
+-// ------------------------------------------------------------------ time of day (shared via the server clock)
+-// By night the directional light becomes a bright blue moon, the hemisphere light stays up and
+-// exposure rises, so the world reads as "moonlit" rather than black.
+-const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), keyDir = new THREE.Vector3();
+-const sunCol = new THREE.Color(), keyCol = new THREE.Color(), amb = new THREE.Color(), fogDay = new THREE.Color();
+-const fogNight = new THREE.Color('#1c2c4c'), nightAmb = new THREE.Color(0.22, 0.28, 0.46), moonCol = new THREE.Color('#a8bcff'), white = new THREE.Color('#fff');
+-const DAY_MINUTES = 24; // one in-game day = 24 real minutes
+-const hourNow = (worldT: number): number => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
+-function applyTime(h: number, t: number) {
+-  const elev = Math.sin(((h - 6) / 24) * Math.PI * 2) * 58;
+-  const az = ((h / 24) * 360 - 30 + 360) % 360; // late afternoon sun sits north-west: backlit plains when heading out of town
+-  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
+-  moonDir.set(-sunDir.x, Math.abs(sunDir.y) * 0.7 + 0.45, -sunDir.z).normalize();
+-  const u = sky.material.uniforms;
+-  u.sunPosition.value.copy(sunDir); u.turbidity.value = 4; u.rayleigh.value = 1.3; u.mieCoefficient.value = 0.0025; u.mieDirectionalG.value = 0.76;
+-  const day = THREE.MathUtils.smoothstep(elev, -5, 10), night = 1 - day, golden = 1 - THREE.MathUtils.smoothstep(elev, 4, 35);
+-  sunCol.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).multiplyScalar(day * 3.4);
+-  // key light: sun by day, moon by night
+-  const moonUp = night > 0.5;
+-  keyDir.copy(moonUp ? moonDir : sunDir);
+-  sun.color.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).lerp(moonCol, night);
+-  sun.intensity = moonUp ? 1.35 * night : 3.4 * day;
+-  keyCol.copy(sunCol).add(moonCol.clone().multiplyScalar(0.45 * night));
+-  amb.setRGB(0.55, 0.62, 0.78).multiplyScalar(0.25 + 0.75 * day).lerp(nightAmb, night);
+-  hemi.intensity = 0.3 + 0.8 * day + 0.9 * night; hemi.color.copy(amb).multiplyScalar(1.4); hemi.groundColor.set('#5a4a30').lerp(new THREE.Color('#262a3a'), night);
+-  fogDay.setRGB(0.8, 0.7 - golden * 0.06, 0.54 - golden * 0.12).multiplyScalar(0.85);
+-  post.u.uFogCol.value.copy(fogDay).lerp(fogNight, night);
+-  post.u.uSunCol.value.copy(sunCol).multiplyScalar(0.35).add(moonCol.clone().multiplyScalar(0.08 * night));
+-  post.u.uSunDir.value.copy(keyDir);
+-  renderer.toneMappingExposure = 0.6 * day + 0.9 * night;
+-  post.u.uGrade.value.y = 1.12 - 0.42 * night; // moonlight reads desaturated / blue
+-  const nu = nightSky.material.uniforms; nu.uNight.value = THREE.MathUtils.smoothstep(night, 0.15, 0.9); nu.uMoonDir.value.copy(moonDir); nu.uTime.value = t;
+-  const cu = clouds.material.uniforms;
+-  cu.uSunDir.value.copy(keyDir); cu.uSunCol.value.copy(keyCol).multiplyScalar(0.3 + 0.1 * golden); cu.uAmb.value.copy(amb).multiplyScalar(1.1).lerp(white, 0.2 * day);
+-  if (envMode === 'hdr') // static env (live capture off): dim it with the sun like the capture would (~ sin(elev) + 0.1, 1 at ~17:00)
+-    scene.environmentIntensity = (scene.environment === hdrEnv.texture ? hdrEnv.intensity : SKY_ENV_INTENSITY) * day * (Math.max(0, Math.sin(THREE.MathUtils.degToRad(elev))) + 0.1) / 0.38;
+-  for (const g of state.glowMats) g.mat.emissiveIntensity = THREE.MathUtils.lerp(g.night, g.day, day);
+-  for (const b of state.places.userData.beacons) b.light.intensity = 600 * night;
+-  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+-  $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+-}
+-
+-// ------------------------------------------------------------------ maps (minimap + full map, M)
+-const MAP = 512;
+-let mapImg!: HTMLCanvasElement; // built once by buildMaps()
+-function buildMaps() {
+-  const L = state.land, c = document.createElement('canvas'); c.width = c.height = MAP;
+-  const g = c.getContext('2d')!, img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
+-  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
+-    const wx = (x / MAP - 0.5) * WORLD.size, wz = (y / MAP - 0.5) * WORLD.size, h = L.heightAt(wx, wz), i = (y * MAP + x) * 4;
+-    if (h < 0) col.setRGB(0.12, Math.max(0.12, 0.34 + h / 150), Math.max(0.2, 0.44 + h / 150));
+-    else {
+-      L.groundAt(wx, wz, col).convertLinearToSRGB();
+-      const d = L.grassAt(wx, wz), reg = L.regionAt(wx, wz);
+-      if (d > 0.3 && reg) col.lerp(tip.setStyle(reg.grass.tip), d * 0.4);
+-    }
+-    col.offsetHSL(0, 0, -(L.heightAt(wx - 8, wz - 8) - h) * 0.02); // hill shading
+-    img.data[i] = col.r * 255; img.data[i + 1] = col.g * 255; img.data[i + 2] = col.b * 255; img.data[i + 3] = 255;
+-  }
+-  g.putImageData(img, 0, 0);
+-  mapImg = c;
+-}
+-const toMap = (v: number, size: number) => (v / WORLD.size + 0.5) * size;
+-function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+-  g.textAlign = 'center';
+-  for (const t of TOWNS) {
+-    const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
+-    g.fillStyle = '#ffcf6a'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill();
+-    if (scale > 1) { g.font = '600 13px Segoe UI'; g.fillStyle = '#fff'; g.fillText(t.name, x, y - 10); }
+-  }
+-  const freed = state.inv.story.freed;
+-  for (const b of BOSS_SITES) {
+-    const x = toMap(b.p[0], size), y = toMap(b.p[1], size), done = freed.includes(b.warden);
+-    g.strokeStyle = done ? '#8ad8a0' : '#ff4a5a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6 * scale, 0, 7); g.stroke();
+-    g.fillStyle = done ? '#8ad8a0' : '#ff4a5a'; g.beginPath(); g.arc(x, y, 2 * scale, 0, 7); g.fill();
+-    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${mobInfo(b.warden).name} · Lv ${mobInfo(b.warden).level}${done ? ' ✓' : ''}`, x, y + 20); }
+-  }
+-  const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
+-  g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
+-  if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
+-  if (state.quest?.p) { // objective marker
+-    const qx = toMap(state.quest.p[0], size), qy = toMap(state.quest.p[1], size);
+-    g.strokeStyle = '#ffd24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(qx, qy - 9 * scale); g.lineTo(qx + 7 * scale, qy); g.lineTo(qx, qy + 9 * scale); g.lineTo(qx - 7 * scale, qy); g.closePath(); g.stroke();
+-  }
+-  for (const r of state.net.remotes.values()) { g.fillStyle = '#6affff'; g.beginPath(); g.arc(toMap(r.model.position.x, size), toMap(r.model.position.z, size), 3.5 * scale, 0, 7); g.fill(); }
+-  const p = state.player, px = toMap(p.pos.x, size), py = toMap(p.pos.z, size), a = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
+-  g.fillStyle = '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
+-  g.moveTo(px + Math.cos(a) * 8 * scale, py + Math.sin(a) * 8 * scale);
+-  g.lineTo(px + Math.cos(a + 2.5) * 5 * scale, py + Math.sin(a + 2.5) * 5 * scale);
+-  g.lineTo(px + Math.cos(a - 2.5) * 5 * scale, py + Math.sin(a - 2.5) * 5 * scale);
+-  g.closePath(); g.fill(); g.stroke();
+-}
+-function drawMinimap() {
+-  const c = $('minimap'), g = c.getContext('2d'), s = c.width, p = state.player.pos, big = s * 6; // ~680 m across
+-  g.clearRect(0, 0, s, s); g.save(); g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.clip();
+-  g.translate(s / 2 - toMap(p.x, big), s / 2 - toMap(p.z, big));
+-  g.drawImage(mapImg, 0, 0, big, big);
+-  drawMarkers(g, big);
+-  g.restore();
+-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.stroke();
+-  g.fillStyle = '#fff'; g.font = '700 12px Segoe UI'; g.textAlign = 'center'; g.fillText('N', s / 2, 14);
+-}
+-function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.6); }
+-
+-// ------------------------------------------------------------------ HUD
+-let regionTimer = 0;
+-function regionToast(name: string) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
+-function compass() {
+-  const P = state.player, bearing = (((-P.camYaw * 180) / Math.PI) % 360 + 360) % 360; // 0 = north (-Z), 90 = east
+-  $('compassStrip').style.transform = `translateX(${200 - (bearing + 360) * 4}px)`;
+-  const q = state.quest, mk = $('questMark');
+-  if (q?.p) {
+-    const dx = q.p[0] - P.pos.x, dz = q.p[1] - P.pos.z, b = (Math.atan2(dx, -dz) * 180) / Math.PI;
+-    let d = b - bearing; d = ((d + 540) % 360) - 180;
+-    mk.style.display = Math.abs(d) < 48 ? 'block' : 'none'; mk.style.left = `${200 + d * 4}px`;
+-    $('questDist').textContent = `${Math.round(Math.hypot(dx, dz))} m`;
+-  } else { mk.style.display = 'none'; $('questDist').textContent = ''; }
+-}
+-(function buildCompass() {
+-  const strip = $('compassStrip'), names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+-  for (let d = 0; d <= 1080; d += 15) {
+-    const s = document.createElement('span'), k = d % 360;
+-    s.style.left = `${d * 4}px`; s.className = names[k] ? (k % 90 ? 'mid' : 'card') : 'tick'; s.textContent = names[k] || '·';
+-    strip.append(s);
+-  }
+-})();
+-function addChat(name: string, text: string) {
+-  const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: `${name}: ` }), text);
+-  $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
+-  setTimeout(() => d.classList.add('old'), 12000);
+-}
+-addEventListener('keydown', e => {
+-  if (!state.started) return;
+-  const input = $('chatInput'), P = state.player;
+-  if (e.code === 'Enter') {
+-    if (!P.typing && P.uiOpen) return;
+-    if (!P.typing) { P.typing = true; P.keys.clear(); input.style.display = 'block'; input.focus(); document.exitPointerLock?.(); }
+-    else { const t = input.value.trim(); if (t) (state.net.online ? state.net.chat(t) : addChat('You', t)); input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
+-    e.preventDefault();
+-  } else if (e.code === 'Escape' && P.typing) { input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
+-  else if ((e.code === 'KeyO' || (e.code === 'Escape' && gfx.open)) && !P.typing && (!P.uiOpen || gfx.open)) { // graphics panel
+-    const show = e.code === 'KeyO' ? !gfx.open : false; gfx.toggle(show); P.uiOpen = show; P.keys.clear();
+-    if (show) document.exitPointerLock?.(); else (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
+-  }
+-  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
+-});
+-
+-// ------------------------------------------------------------------ loop
+-let last = performance.now(), fpsT = 0, fpsN = 0, hudT = 0, envT = 99;
+-const pmrem = new THREE.PMREMGenerator(renderer);
+-let envRT: THREE.WebGLRenderTarget | null = null;
+-// Image-based lighting follows the day: refreshEnv() re-captures the live Sky into a PMREM every 6 s. The baked HDR
+-// (render/Environment.ts) lights the world until the first capture and, if capturing fails, for good ('hdr' mode,
+-// dimmed with the sun in applyTime()). __veil.envMode('hdr' | 'sky') switches by hand.
+-const SKY_ENV_INTENSITY = 0.45;
+-let envMode: 'sky' | 'hdr' = 'sky';
+-/** Light the scene with the baked HDR environment; false while it isn't loaded (or failed to). */
+-function useHDREnv(): boolean {
+-  if (!hdrEnv.texture) return false;
+-  scene.environment = hdrEnv.texture; scene.environmentIntensity = hdrEnv.intensity;
+-  return true;
+-}
+-/** Capture the live procedural Sky into scene.environment (every 6 s from frame()); if that throws, switch to the baked HDR. */
+-function refreshEnv() {
+-  if (envMode !== 'sky') return;
+-  try {
+-    const s = new THREE.Scene(); s.add(sky.clone());
+-    const rt = pmrem.fromScene(s, 0, 1, 20000);
+-    scene.environment = rt.texture; scene.environmentIntensity = SKY_ENV_INTENSITY;
+-    envRT?.dispose(); envRT = rt;
+-  } catch (e) {
+-    envMode = 'hdr';
+-    console.error(`Sky environment capture failed (main.ts refreshEnv): ${useHDREnv() ? 'lighting with the baked HDR' : 'keeping the last capture'} from now on`, e);
+-  }
+-}
+-function frame(now: number, manual = false) {
+-  if (!manual) gfx.frame(now - last); // dynamic resolution watches real frame times only
+-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+-  const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
+-  timeU.value = t;
+-  if (state.started) { state.combat.update(dt); P.update(dt, t); }
+-  else { // title screen: slow cinematic orbit over the plains toward the Spire
+-    const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
+-    camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
+-    camera.lookAt(SPIRE.p[0], 160, SPIRE.p[1]);
+-  }
+-  const cam = camera.position;
+-  applyTime(hourNow(worldT), t);
+-  if ((envT += dt) > 6) { refreshEnv(); envT = 0; }
+-  state.terrain.update(cam);
+-  state.flora.update(cam);
+-  state.grass.update(t, cam, state.started ? P.pos : null, keyDir, keyCol, amb);
+-  clouds.material.uniforms.uTime.value = t; clouds.position.copy(cam); sky.position.copy(cam); nightSky.position.copy(cam);
+-  ocean.position.x = Math.round(cam.x / 100) * 100; ocean.position.z = Math.round(cam.z / 100) * 100; ocean.userData.update(t);
+-  state.places.userData.crown.rotation.y = t * 0.2;
+-  for (const b of state.places.userData.beacons) b.mesh.rotation.y = t * 0.5;
+-  for (const m of state.mobs.mobs) {
+-    const d2 = m.group.position.distanceToSquared(cam), boss = m.boss;
+-    const near = d2 < 420 * 420 || (boss && d2 < 900 * 900);
+-    m.group.visible = near && !m.gone;
+-    if (near) m.update(worldT, dt);
+-    m.label.visible = !m.dead && d2 < (boss ? 160 : 55) ** 2;
+-  }
+-  state.story.update(t, dt);
+-  net.update(t, dt);
+-  if (state.started) net.sendState(P);
+-  const focus = state.started ? P.pos : cam; // shadow frustum follows the player
+-  sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(keyDir, 400);
+-  const reg = state.land.regionAt(cam.x, cam.z);
+-  setParticles(reg ? reg.particles : 'pollen');
+-  updateParticles(t, dt, cam);
+-  if (state.started && (hudT += dt) > 0.1) {
+-    hudT = 0;
+-    if (reg && reg !== state.region) { state.region = reg; regionToast(reg.name); }
+-    drawMinimap(); compass();
+-    $('hp').style.width = `${(P.hp / P.maxHp) * 100}%`; $('hpText').textContent = `${Math.ceil(P.hp)} / ${P.maxHp}`;
+-    $('stam').style.width = `${P.stamina}%`; $('stamWrap').style.opacity = P.stamina < 99 ? 1 : 0;
+-    $('lvl').textContent = `Lv ${state.inv.level}`; $('xp').style.width = `${(state.inv.xp / state.inv.xpNext) * 100}%`;
+-    $('online').textContent = net.online ? `${net.count} online` : 'offline (solo)';
+-    $('coords').textContent = `${reg?.name ?? 'Open sea'} · ${Math.round(P.pos.x)}, ${Math.round(P.pos.z)}`;
+-    if ($('mapOverlay').classList.contains('show')) drawFullMap();
+-  }
+-  fpsT += dt; fpsN++; if (fpsT > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsT = fpsN = 0; }
+-  post.render();
+-  if (!manual) requestAnimationFrame(frame);
+-}
+-
+-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); gfx.applyNow(); }); // re-sizes the renderer and post chain
+-
+-// ------------------------------------------------------------------ title screen
+-$('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
+-$('colorInput').value = store.get('veil.color', '#1c1a22');
+-$('grassQ').value = store.get('veil.grass', '1');
+-$('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
+-$('gfxQ').value = gfx.opts.preset === 'custom' ? 'custom' : gfx.opts.preset;
+-$('gfxQ').addEventListener('change', (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v !== 'custom') gfx.setPreset(v as any); });
+-$('playBtn').addEventListener('click', () => {
+-  if (!state.invUI) return; // still loading
+-  const name = $('nameInput').value.trim() || 'Wanderer', color = $('colorInput').value;
+-  store.set('veil.name', name); store.set('veil.color', color);
+-  setCloak(state.player.model, color); state.invUI.setCloak(color);
+-  state.net.onChat = addChat;
+-  state.net.onStatus = (s: string) => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
+-  state.net.connect(name, color);
+-  $('title').classList.remove('show'); $('assetNote').classList.remove('show');
+-  state.story.prologue(() => {
+-    $('hud').classList.add('show');
+-    state.started = true; state.region = null; state.invUI.enabled = true;
+-    hud.quest(state.story.objective());
+-    (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // the browser may refuse without a user gesture
+-  });
+-});
+-
+-if (await build().then(() => true, loadFailed)) {
+-  $('loading').classList.add('hide');
+-  $('title').classList.add('show');
+-  refreshEnv();
+-  requestAnimationFrame(frame);
+-}
+-// debug handle (also used for automated play-testing: tick(n) advances n frames even in a background tab)
+-window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | null) => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); },
+-  assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
+-  hdrEnv, // the baked HDR environment (render/Environment.ts)
+-  gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
+-  /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
+-  envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
++import * as THREE from 'three';
++import { Sky } from 'three/addons/objects/Sky.js';
++import { WORLD, REGIONS, TOWNS, BOSS_SITES, SPAWN } from './data/world.js';
++import { MOBS } from './data/mobs.js';
++import { TITLE } from './data/story.js';
++import { loadLand, Terrain, detailTextures, makeOcean, makeClouds } from './world/Land.js';
++import { makeNightSky } from './world/NightSky.js';
++import { Grass } from './world/Grass.js';
++import { Flora } from './world/Flora.js';
++import { buildPlaces, SPIRE } from './world/Places.js';
++import { spawnMobs } from './world/Mobs.js';
++import { loadManifest, preload, asset, assetFailed, assetFailures, onAssetFailure, loadTexture, loadTextureAsync, loadGLB, loadGLTF } from './world/Assets.js';
++import { Player, loadRig, setCloak } from './player/Player.js';
++import { Inventory } from './player/Inventory.js';
++import { Combat } from './player/Combat.js';
++import { InventoryUI } from './ui/InventoryUI.js';
++import { Story } from './story/Story.js';
++import { Net } from './net/Net.js';
++import { Post } from './render/Post.js';
++import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
++import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js';
++
++declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
++const START = SPAWN!; // data/world.js marks exactly one town as the start
++const mobInfo = (id: string) => (MOBS as Record<string, { name: string; level: number }>)[id];
++
++/** DOM lookup for the fixed HUD elements declared in index.html (they always exist, so the result is non-null). */
++const $ = (id: string): any => document.getElementById(id);
++const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
++let loadT0 = performance.now(), loadStep = '';
++const setLoad = (msg: string, k?: number) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
++const nextFrame = () => new Promise(r => setTimeout(r, 16)); // lets the loading bar paint; not tied to rAF, which pauses in background tabs
++document.querySelectorAll('.logo').forEach(e => { e.textContent = TITLE.name; });
++$('title').querySelector('.sub').textContent = TITLE.sub;
++
++// ------------------------------------------------------------------ renderer / scene
++const canvas: HTMLCanvasElement = $('view');
++// antialias covers the default framebuffer (the final post blit); the 3D scene itself gets 4x MSAA in Post.sceneRT
++const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
++renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
++renderer.setSize(innerWidth, innerHeight);
++renderer.toneMapping = THREE.ACESFilmicToneMapping;
++renderer.toneMappingExposure = 0.5;
++renderer.shadowMap.enabled = true;
++renderer.shadowMap.type = THREE.PCFShadowMap;
++
++const scene = new THREE.Scene();
++const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.3, 16000);
++const post = new Post(renderer, scene, camera);
++
++const sky = new Sky(); sky.scale.setScalar(12000); scene.add(sky);
++const nightSky = makeNightSky(); scene.add(nightSky);
++const clouds = makeClouds(); scene.add(clouds);
++const sun = new THREE.DirectionalLight('#ffe2b0', 3); // the sun by day, the moon by night
++sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
++Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 800 });
++sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.5;
++const hemi = new THREE.HemisphereLight('#c8d8f0', '#5a4a30', 0.8);
++scene.add(sun, sun.target, hemi);
++const ocean = makeOcean(); scene.add(ocean);
++
++// ------------------------------------------------------------------ graphics presets (ui/GraphicsSettings.ts)
++// The preset (auto-picked from the GPU on first run, O to change) sets render scale, MSAA, bloom, SSAO and the
++// shadow-map size; dynamic resolution then trims the render scale to hold the target frame rate.
++function applyGraphics(o: GraphicsOptions, pixelRatio: number) {
++  renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
++  post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao }); post.setSize(innerWidth, innerHeight);
++  sun.castShadow = o.shadows > 0;
++  if (o.shadows > 0 && sun.shadow.mapSize.x !== o.shadows) { sun.shadow.mapSize.set(o.shadows, o.shadows); sun.shadow.map?.dispose(); sun.shadow.map = null; }
++}
++const gfx = new GraphicsSettings(renderer, applyGraphics);
++gfx.mountPanel(document.body);
++gfx.applyNow();
++
++// ------------------------------------------------------------------ ambient particles (per region)
++/** Ambient particle look for one region (see REGIONS[].particles in data/world.js). */
++interface ParticleCfg { color: string; size: number; fall: number; drift: number; glow?: boolean; wind?: boolean }
++const PARTICLES: Record<string, ParticleCfg> = {
++  pollen: { color: '#fff0b0', size: 0.025, fall: -0.1, drift: 0.8 }, fireflies: { color: '#c8ff6a', size: 0.22, fall: 0, drift: 0.8, glow: true },
++  leaves: { color: '#e8802a', size: 0.25, fall: 1.2, drift: 1.4 }, glints: { color: '#e0f4ff', size: 0.14, fall: -0.05, drift: 0.3, glow: true },
++  embers: { color: '#ff7a2a', size: 0.18, fall: -2.2, drift: 1, glow: true }, snow: { color: '#ffffff', size: 0.2, fall: 2.5, drift: 1 },
++  dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
++  sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
++};
++// particle sprite: public/assets/dot.png (256x256, tools/make_textures.py); the canvas-drawn dot stands in if it fails
++const dotFallback = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
++  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
++  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
++const dotTex = loadTexture('assets/dot.png', { repeat: false, fallback: dotFallback });
++const PN = 1200, PBOX = 70;
++const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
++const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
++const particles = new THREE.Points(pGeo, pMat); particles.frustumCulled = false; scene.add(particles);
++let pCfg: ParticleCfg = PARTICLES.pollen, pKind: string | null = null;
++function setParticles(kind: string) {
++  if (pKind === kind) return;
++  pKind = kind; pCfg = PARTICLES[kind] || PARTICLES.pollen;
++  pMat.color.set(pCfg.color); pMat.size = pCfg.size; pMat.blending = pCfg.glow ? THREE.AdditiveBlending : THREE.NormalBlending; pMat.needsUpdate = true;
++}
++function updateParticles(t: number, dt: number, c: THREE.Vector3) {
++  const a = pGeo.attributes.position.array as Float32Array, h = PBOX / 2, cc = [c.x, c.y, c.z];
++  for (let i = 0; i < PN; i++) {
++    const k = i * 3;
++    a[k] += Math.sin(t * 0.5 + i) * pCfg.drift * dt + (pCfg.wind ? pCfg.drift * dt : 0);
++    a[k + 1] -= pCfg.fall * dt * (0.6 + (i % 7) / 10);
++    a[k + 2] += Math.cos(t * 0.4 + i * 1.3) * pCfg.drift * dt;
++    for (let j = 0; j < 3; j++) { const lim = j === 1 ? h * 0.5 : h, d = a[k + j] - cc[j]; if (d > lim) a[k + j] -= lim * 2; else if (d < -lim) a[k + j] += lim * 2; }
++  }
++  pGeo.attributes.position.needsUpdate = true;
++}
++
++// ------------------------------------------------------------------ HUD (used by combat + story)
++let toastTimer = 0, bannerTimer = 0;
++/** Quest objective shown in the HUD (see Story.objective()); p is an optional [x, z] world marker. */
++interface Quest { title: string; text: string; p?: [number, number] | null }
++const hud = {
++  fxLayer: $('fx'),
++  toast(text: string, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
++  loot(text: string, color: string) {
++    const d = document.createElement('div'); d.textContent = text; d.style.color = color; $('loot').prepend(d);
++    while ($('loot').children.length > 7) $('loot').lastChild.remove();
++    setTimeout(() => d.classList.add('old'), 3500); setTimeout(() => d.remove(), 5000);
++  },
++  banner(h: string, sub: string) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
++  boss(b: { name: string; f: number } | null) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
++  hurt() { const el = $('hurtFlash'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
++  death(by?: string) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
++  respawned(town: string) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
++  quest(q: Quest) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
++};
++
++// ------------------------------------------------------------------ world build
++/**
++ * Everything the game loop works on. World systems are created in build() and are only read after it has
++ * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
++ */
++interface VeilState {
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
++  glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
++  region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
++}
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
++  glowMats: [], region: null, started: false, hourOverride: null, quest: null };
++const timeU = { value: 0 };
++
++// ------------------------------------------------------------------ asset failure notice (loading + title screens)
++/** Show / refresh the small non-fatal "some assets failed" notice while loading and on the title (hidden once playing). */
++function assetNotice() {
++  const el = $('assetNote'), n = assetFailures.length;
++  el.classList.toggle('show', n > 0 && !state.started);
++  if (!n) return;
++  el.textContent = `Some assets failed to load — using placeholders (${n})`;
++  el.title = assetFailures.map(f => `${f.kind}: ${f.path}`).join('\n');
++}
++onAssetFailure(assetNotice);
++/** build() failed with nothing left to fall back to (e.g. the terrain bake): say so on the loading screen instead of hanging. */
++function loadFailed(e: unknown): false {
++  console.error('Veilspire failed to load', e);
++  const m = $('loadMsg'); m.textContent = 'The world failed to load — see the browser console (F12), then reload'; m.classList.add('error');
++  return false;
++}
++
++// Every awaited load below is guarded: a failed asset is logged (console.error, naming it) and replaced by its
++// procedural version / placeholder, so only a failed terrain bake stops the game (see loadFailed()).
++async function build() {
++  // baked HDR sky light (render/Environment.ts), loaded in parallel and never awaited (an optional asset must not hold up
++  // the world); never rejects (null = failed). It lights the world until the first live-sky capture (refreshEnv), or
++  // from whenever it arrives if that capture has already failed.
++  void loadHDREnvironment(renderer, pmrem).then(tex => { if (tex && (!envRT || envMode === 'hdr')) useHDREnv(); });
++  let manifest: Record<string, any> = {};
++  try { manifest = await loadManifest(); } // resolves to {} itself on failure; guarded anyway
++  catch (e) { assetFailed('manifest', 'assets/manifest.json', e, 'continuing without it'); }
++  if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
++  // models: one failing category never blocks the others (and each resolves with whatever did load)
++  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig()]);
++  const [buildingGLB, floraGLB] = loads.map((r, i) => {
++    if (r.status === 'fulfilled') return r.value;
++    assetFailed(['building models', 'flora models', 'character models'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/'][i], r.reason, 'using the procedural versions');
++    return {};
++  });
++  setLoad('Dreaming the continent…', 0);
++  try { state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6)); }
++  catch (e) { throw new Error('the terrain bake failed (src/world/Land.js loadLand) and the world cannot exist without it', { cause: e }); }
++  setLoad('Raising terrain…', 0.62); await nextFrame();
++  state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
++  setLoad('Growing grass…', 0.7); await nextFrame();
++  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
++  setLoad('Planting forests…', 0.75); await nextFrame();
++  try { state.flora = new Flora(state.land, timeU, floraGLB); } // a model that loaded but can't be instanced: all-procedural flora
++  catch (e) { assetFailed('flora models', 'assets/flora/', e, 'rebuilding with procedural flora'); state.flora = new Flora(state.land, timeU, {}); }
++  scene.add(state.flora.group);
++  setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
++  try { state.places = buildPlaces(state.land, state.glowMats, buildingGLB); }
++  catch (e) { assetFailed('building models', 'assets/buildings/', e, 'rebuilding with procedural buildings'); state.glowMats.length = 0; state.places = buildPlaces(state.land, state.glowMats, {}); }
++  scene.add(state.places);
++  setLoad('Waking the creatures…', 0.94); await nextFrame();
++  state.mobs = spawnMobs(state.land); scene.add(state.mobs.group);
++  state.player = new Player(state.land, camera, canvas);
++  state.player.colliders = state.places.userData.colliders;
++  scene.add(state.player.model);
++  // start in Emberhearth's plaza near Master Hayame
++  state.player.spawn(START.p[0] + 4, START.p[1] - 26);
++  state.player.camYaw = 0; state.player.facing = state.player.yaw = Math.PI;
++  state.net = new Net(scene);
++  state.inv = new Inventory();
++  state.story = new Story({ scene, land: state.land, player: state.player, inv: state.inv, hud, getName: () => store.get('veil.name', 'Wanderer') });
++  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
++  state.player.hp = state.player.maxHp;
++  state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
++  buildMaps();
++  setLoad('Ready', 1);
++  console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
++}
++
++// ------------------------------------------------------------------ time of day (shared via the server clock)
++// By night the directional light becomes a bright blue moon, the hemisphere light stays up and
++// exposure rises, so the world reads as "moonlit" rather than black.
++const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), keyDir = new THREE.Vector3();
++const sunCol = new THREE.Color(), keyCol = new THREE.Color(), amb = new THREE.Color(), fogDay = new THREE.Color();
++const fogNight = new THREE.Color('#1c2c4c'), nightAmb = new THREE.Color(0.22, 0.28, 0.46), moonCol = new THREE.Color('#a8bcff'), white = new THREE.Color('#fff');
++const DAY_MINUTES = 24; // one in-game day = 24 real minutes
++const hourNow = (worldT: number): number => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
++function applyTime(h: number, t: number) {
++  const elev = Math.sin(((h - 6) / 24) * Math.PI * 2) * 58;
++  const az = ((h / 24) * 360 - 30 + 360) % 360; // late afternoon sun sits north-west: backlit plains when heading out of town
++  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
++  moonDir.set(-sunDir.x, Math.abs(sunDir.y) * 0.7 + 0.45, -sunDir.z).normalize();
++  const u = sky.material.uniforms;
++  u.sunPosition.value.copy(sunDir); u.turbidity.value = 4; u.rayleigh.value = 1.3; u.mieCoefficient.value = 0.0025; u.mieDirectionalG.value = 0.76;
++  const day = THREE.MathUtils.smoothstep(elev, -5, 10), night = 1 - day, golden = 1 - THREE.MathUtils.smoothstep(elev, 4, 35);
++  sunCol.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).multiplyScalar(day * 3.4);
++  // key light: sun by day, moon by night
++  const moonUp = night > 0.5;
++  keyDir.copy(moonUp ? moonDir : sunDir);
++  sun.color.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).lerp(moonCol, night);
++  sun.intensity = moonUp ? 1.35 * night : 3.4 * day;
++  keyCol.copy(sunCol).add(moonCol.clone().multiplyScalar(0.45 * night));
++  amb.setRGB(0.55, 0.62, 0.78).multiplyScalar(0.25 + 0.75 * day).lerp(nightAmb, night);
++  hemi.intensity = 0.3 + 0.8 * day + 0.9 * night; hemi.color.copy(amb).multiplyScalar(1.4); hemi.groundColor.set('#5a4a30').lerp(new THREE.Color('#262a3a'), night);
++  fogDay.setRGB(0.8, 0.7 - golden * 0.06, 0.54 - golden * 0.12).multiplyScalar(0.85);
++  post.u.uFogCol.value.copy(fogDay).lerp(fogNight, night);
++  post.u.uSunCol.value.copy(sunCol).multiplyScalar(0.35).add(moonCol.clone().multiplyScalar(0.08 * night));
++  post.u.uSunDir.value.copy(keyDir);
++  renderer.toneMappingExposure = 0.6 * day + 0.9 * night;
++  post.u.uGrade.value.y = 1.12 - 0.42 * night; // moonlight reads desaturated / blue
++  const nu = nightSky.material.uniforms; nu.uNight.value = THREE.MathUtils.smoothstep(night, 0.15, 0.9); nu.uMoonDir.value.copy(moonDir); nu.uTime.value = t;
++  const cu = clouds.material.uniforms;
++  cu.uSunDir.value.copy(keyDir); cu.uSunCol.value.copy(keyCol).multiplyScalar(0.3 + 0.1 * golden); cu.uAmb.value.copy(amb).multiplyScalar(1.1).lerp(white, 0.2 * day);
++  if (envMode === 'hdr') // static env (live capture off): dim it with the sun like the capture would (~ sin(elev) + 0.1, 1 at ~17:00)
++    scene.environmentIntensity = (scene.environment === hdrEnv.texture ? hdrEnv.intensity : SKY_ENV_INTENSITY) * day * (Math.max(0, Math.sin(THREE.MathUtils.degToRad(elev))) + 0.1) / 0.38;
++  for (const g of state.glowMats) g.mat.emissiveIntensity = THREE.MathUtils.lerp(g.night, g.day, day);
++  for (const b of state.places.userData.beacons) b.light.intensity = 600 * night;
++  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
++  $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
++}
++
++// ------------------------------------------------------------------ maps (minimap + full map, M)
++const MAP = 512;
++let mapImg!: HTMLCanvasElement; // built once by buildMaps()
++function buildMaps() {
++  const L = state.land, c = document.createElement('canvas'); c.width = c.height = MAP;
++  const g = c.getContext('2d')!, img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
++  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
++    const wx = (x / MAP - 0.5) * WORLD.size, wz = (y / MAP - 0.5) * WORLD.size, h = L.heightAt(wx, wz), i = (y * MAP + x) * 4;
++    if (h < 0) col.setRGB(0.12, Math.max(0.12, 0.34 + h / 150), Math.max(0.2, 0.44 + h / 150));
++    else {
++      L.groundAt(wx, wz, col).convertLinearToSRGB();
++      const d = L.grassAt(wx, wz), reg = L.regionAt(wx, wz);
++      if (d > 0.3 && reg) col.lerp(tip.setStyle(reg.grass.tip), d * 0.4);
++    }
++    col.offsetHSL(0, 0, -(L.heightAt(wx - 8, wz - 8) - h) * 0.02); // hill shading
++    img.data[i] = col.r * 255; img.data[i + 1] = col.g * 255; img.data[i + 2] = col.b * 255; img.data[i + 3] = 255;
++  }
++  g.putImageData(img, 0, 0);
++  mapImg = c;
++}
++const toMap = (v: number, size: number) => (v / WORLD.size + 0.5) * size;
++function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
++  g.textAlign = 'center';
++  for (const t of TOWNS) {
++    const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
++    g.fillStyle = '#ffcf6a'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill();
++    if (scale > 1) { g.font = '600 13px Segoe UI'; g.fillStyle = '#fff'; g.fillText(t.name, x, y - 10); }
++  }
++  const freed = state.inv.story.freed;
++  for (const b of BOSS_SITES) {
++    const x = toMap(b.p[0], size), y = toMap(b.p[1], size), done = freed.includes(b.warden);
++    g.strokeStyle = done ? '#8ad8a0' : '#ff4a5a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6 * scale, 0, 7); g.stroke();
++    g.fillStyle = done ? '#8ad8a0' : '#ff4a5a'; g.beginPath(); g.arc(x, y, 2 * scale, 0, 7); g.fill();
++    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${mobInfo(b.warden).name} · Lv ${mobInfo(b.warden).level}${done ? ' ✓' : ''}`, x, y + 20); }
++  }
++  const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
++  g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
++  if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
++  if (state.quest?.p) { // objective marker
++    const qx = toMap(state.quest.p[0], size), qy = toMap(state.quest.p[1], size);
++    g.strokeStyle = '#ffd24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(qx, qy - 9 * scale); g.lineTo(qx + 7 * scale, qy); g.lineTo(qx, qy + 9 * scale); g.lineTo(qx - 7 * scale, qy); g.closePath(); g.stroke();
++  }
++  for (const r of state.net.remotes.values()) { g.fillStyle = '#6affff'; g.beginPath(); g.arc(toMap(r.model.position.x, size), toMap(r.model.position.z, size), 3.5 * scale, 0, 7); g.fill(); }
++  const p = state.player, px = toMap(p.pos.x, size), py = toMap(p.pos.z, size), a = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
++  g.fillStyle = '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
++  g.moveTo(px + Math.cos(a) * 8 * scale, py + Math.sin(a) * 8 * scale);
++  g.lineTo(px + Math.cos(a + 2.5) * 5 * scale, py + Math.sin(a + 2.5) * 5 * scale);
++  g.lineTo(px + Math.cos(a - 2.5) * 5 * scale, py + Math.sin(a - 2.5) * 5 * scale);
++  g.closePath(); g.fill(); g.stroke();
++}
++function drawMinimap() {
++  const c = $('minimap'), g = c.getContext('2d'), s = c.width, p = state.player.pos, big = s * 6; // ~680 m across
++  g.clearRect(0, 0, s, s); g.save(); g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.clip();
++  g.translate(s / 2 - toMap(p.x, big), s / 2 - toMap(p.z, big));
++  g.drawImage(mapImg, 0, 0, big, big);
++  drawMarkers(g, big);
++  g.restore();
++  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.stroke();
++  g.fillStyle = '#fff'; g.font = '700 12px Segoe UI'; g.textAlign = 'center'; g.fillText('N', s / 2, 14);
++}
++function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.6); }
++
++// ------------------------------------------------------------------ HUD
++let regionTimer = 0;
++function regionToast(name: string) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
++function compass() {
++  const P = state.player, bearing = (((-P.camYaw * 180) / Math.PI) % 360 + 360) % 360; // 0 = north (-Z), 90 = east
++  $('compassStrip').style.transform = `translateX(${200 - (bearing + 360) * 4}px)`;
++  const q = state.quest, mk = $('questMark');
++  if (q?.p) {
++    const dx = q.p[0] - P.pos.x, dz = q.p[1] - P.pos.z, b = (Math.atan2(dx, -dz) * 180) / Math.PI;
++    let d = b - bearing; d = ((d + 540) % 360) - 180;
++    mk.style.display = Math.abs(d) < 48 ? 'block' : 'none'; mk.style.left = `${200 + d * 4}px`;
++    $('questDist').textContent = `${Math.round(Math.hypot(dx, dz))} m`;
++  } else { mk.style.display = 'none'; $('questDist').textContent = ''; }
++}
++(function buildCompass() {
++  const strip = $('compassStrip'), names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
++  for (let d = 0; d <= 1080; d += 15) {
++    const s = document.createElement('span'), k = d % 360;
++    s.style.left = `${d * 4}px`; s.className = names[k] ? (k % 90 ? 'mid' : 'card') : 'tick'; s.textContent = names[k] || '·';
++    strip.append(s);
++  }
++})();
++function addChat(name: string, text: string) {
++  const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: `${name}: ` }), text);
++  $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
++  setTimeout(() => d.classList.add('old'), 12000);
++}
++addEventListener('keydown', e => {
++  if (!state.started) return;
++  const input = $('chatInput'), P = state.player;
++  if (e.code === 'Enter') {
++    if (!P.typing && P.uiOpen) return;
++    if (!P.typing) { P.typing = true; P.keys.clear(); input.style.display = 'block'; input.focus(); document.exitPointerLock?.(); }
++    else { const t = input.value.trim(); if (t) (state.net.online ? state.net.chat(t) : addChat('You', t)); input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
++    e.preventDefault();
++  } else if (e.code === 'Escape' && P.typing) { input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
++  else if ((e.code === 'KeyO' || (e.code === 'Escape' && gfx.open)) && !P.typing && (!P.uiOpen || gfx.open)) { // graphics panel
++    const show = e.code === 'KeyO' ? !gfx.open : false; gfx.toggle(show); P.uiOpen = show; P.keys.clear();
++    if (show) document.exitPointerLock?.(); else (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
++  }
++  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
++});
++
++// ------------------------------------------------------------------ loop
++let last = performance.now(), fpsT = 0, fpsN = 0, hudT = 0, envT = 99;
++const pmrem = new THREE.PMREMGenerator(renderer);
++let envRT: THREE.WebGLRenderTarget | null = null;
++// Image-based lighting follows the day: refreshEnv() re-captures the live Sky into a PMREM every 6 s. The baked HDR
++// (render/Environment.ts) lights the world until the first capture and, if capturing fails, for good ('hdr' mode,
++// dimmed with the sun in applyTime()). __veil.envMode('hdr' | 'sky') switches by hand.
++const SKY_ENV_INTENSITY = 0.45;
++let envMode: 'sky' | 'hdr' = 'sky';
++/** Light the scene with the baked HDR environment; false while it isn't loaded (or failed to). */
++function useHDREnv(): boolean {
++  if (!hdrEnv.texture) return false;
++  scene.environment = hdrEnv.texture; scene.environmentIntensity = hdrEnv.intensity;
++  return true;
++}
++/** Capture the live procedural Sky into scene.environment (every 6 s from frame()); if that throws, switch to the baked HDR. */
++function refreshEnv() {
++  if (envMode !== 'sky') return;
++  try {
++    const s = new THREE.Scene(); s.add(sky.clone());
++    const rt = pmrem.fromScene(s, 0, 1, 20000);
++    scene.environment = rt.texture; scene.environmentIntensity = SKY_ENV_INTENSITY;
++    envRT?.dispose(); envRT = rt;
++  } catch (e) {
++    envMode = 'hdr';
++    console.error(`Sky environment capture failed (main.ts refreshEnv): ${useHDREnv() ? 'lighting with the baked HDR' : 'keeping the last capture'} from now on`, e);
++  }
++}
++function frame(now: number, manual = false) {
++  if (!manual) gfx.frame(now - last); // dynamic resolution watches real frame times only
++  const dt = Math.min(0.05, (now - last) / 1000); last = now;
++  const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
++  timeU.value = t;
++  if (state.started) { state.combat.update(dt); P.update(dt, t); }
++  else { // title screen: slow cinematic orbit over the plains toward the Spire
++    const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
++    camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
++    camera.lookAt(SPIRE.p[0], 160, SPIRE.p[1]);
++  }
++  const cam = camera.position;
++  applyTime(hourNow(worldT), t);
++  if ((envT += dt) > 6) { refreshEnv(); envT = 0; }
++  state.terrain.update(cam);
++  state.flora.update(cam);
++  state.grass.update(t, cam, state.started ? P.pos : null, keyDir, keyCol, amb);
++  clouds.material.uniforms.uTime.value = t; clouds.position.copy(cam); sky.position.copy(cam); nightSky.position.copy(cam);
++  ocean.position.x = Math.round(cam.x / 100) * 100; ocean.position.z = Math.round(cam.z / 100) * 100; ocean.userData.update(t);
++  state.places.userData.crown.rotation.y = t * 0.2;
++  for (const b of state.places.userData.beacons) b.mesh.rotation.y = t * 0.5;
++  for (const m of state.mobs.mobs) {
++    const d2 = m.group.position.distanceToSquared(cam), boss = m.boss;
++    const near = d2 < 420 * 420 || (boss && d2 < 900 * 900);
++    m.group.visible = near && !m.gone;
++    if (near) m.update(worldT, dt);
++    m.label.visible = !m.dead && d2 < (boss ? 160 : 55) ** 2;
++  }
++  state.story.update(t, dt);
++  net.update(t, dt);
++  if (state.started) net.sendState(P);
++  const focus = state.started ? P.pos : cam; // shadow frustum follows the player
++  sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(keyDir, 400);
++  const reg = state.land.regionAt(cam.x, cam.z);
++  setParticles(reg ? reg.particles : 'pollen');
++  updateParticles(t, dt, cam);
++  if (state.started && (hudT += dt) > 0.1) {
++    hudT = 0;
++    if (reg && reg !== state.region) { state.region = reg; regionToast(reg.name); }
++    drawMinimap(); compass();
++    $('hp').style.width = `${(P.hp / P.maxHp) * 100}%`; $('hpText').textContent = `${Math.ceil(P.hp)} / ${P.maxHp}`;
++    $('stam').style.width = `${P.stamina}%`; $('stamWrap').style.opacity = P.stamina < 99 ? 1 : 0;
++    $('lvl').textContent = `Lv ${state.inv.level}`; $('xp').style.width = `${(state.inv.xp / state.inv.xpNext) * 100}%`;
++    $('online').textContent = net.online ? `${net.count} online` : 'offline (solo)';
++    $('coords').textContent = `${reg?.name ?? 'Open sea'} · ${Math.round(P.pos.x)}, ${Math.round(P.pos.z)}`;
++    if ($('mapOverlay').classList.contains('show')) drawFullMap();
++  }
++  fpsT += dt; fpsN++; if (fpsT > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsT = fpsN = 0; }
++  post.render();
++  if (!manual) requestAnimationFrame(frame);
++}
++
++addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); gfx.applyNow(); }); // re-sizes the renderer and post chain
++
++// ------------------------------------------------------------------ title screen
++$('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
++$('colorInput').value = store.get('veil.color', '#1c1a22');
++$('grassQ').value = store.get('veil.grass', '1');
++$('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
++$('gfxQ').value = gfx.opts.preset === 'custom' ? 'custom' : gfx.opts.preset;
++$('gfxQ').addEventListener('change', (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v !== 'custom') gfx.setPreset(v as any); });
++$('playBtn').addEventListener('click', () => {
++  if (!state.invUI) return; // still loading
++  const name = $('nameInput').value.trim() || 'Wanderer', color = $('colorInput').value;
++  store.set('veil.name', name); store.set('veil.color', color);
++  setCloak(state.player.model, color); state.invUI.setCloak(color);
++  state.net.onChat = addChat;
++  state.net.onStatus = (s: string) => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
++  state.net.connect(name, color);
++  $('title').classList.remove('show'); $('assetNote').classList.remove('show');
++  state.story.prologue(() => {
++    $('hud').classList.add('show');
++    state.started = true; state.region = null; state.invUI.enabled = true;
++    hud.quest(state.story.objective());
++    (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // the browser may refuse without a user gesture
++  });
++});
++
++if (await build().then(() => true, loadFailed)) {
++  $('loading').classList.add('hide');
++  $('title').classList.add('show');
++  refreshEnv();
++  requestAnimationFrame(frame);
++}
++// debug handle (also used for automated play-testing: tick(n) advances n frames even in a background tab)
++window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | null) => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); },
++  assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
++  hdrEnv, // the baked HDR environment (render/Environment.ts)
++  gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
++  /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
++  envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
+diff --git a/src/world/Assets.js b/src/world/Assets.js
+index 455dcc5..c402826 100644
+--- a/src/world/Assets.js
++++ b/src/world/Assets.js
+@@ -143,6 +143,11 @@ function textureWithFallback(path, { srgb = true, repeat = true, fallback = null
+ }
+ // returned at once and filled in when loaded; if the file fails, the texture shows `fallback`'s image
+ // (a procedural version the caller already has) or else the placeholder, and has userData.placeholder = true
++/**
++ * @param {string} path
++ * @param {{ srgb?: boolean, repeat?: boolean, fallback?: THREE.Texture | null }} [opts]
++ * @returns {THREE.Texture}
++ */
+ export function loadTexture(path, { srgb = true, repeat = true, fallback = null } = {}) {
+   return textureWithFallback(path, { srgb, repeat, fallback });
+ }
+diff --git a/tools/make_textures.py b/tools/make_textures.py
+index 39c19c0..dcb011e 100644
+--- a/tools/make_textures.py
++++ b/tools/make_textures.py
+@@ -1,57 +1,80 @@
+-"""
+-Veilspire: procedural texture generator (reproducible, no network). Author: Claude
+-
+-Writes public/assets/placeholder.png - the 'missing texture' stand-in that src/world/Assets.js uses when a
+-texture fails to load. It is a 256x256, seamlessly tiling, low-contrast warm-grey checker (8x8 cells of
+-32 px) with soft grout lines and a little fixed-seed grain, so a missing texture reads as plain stone tiles
+-in-game instead of the usual magenta error pattern. The same seed always produces the same file.
+-
+-  python tools/make_textures.py            # writes public/assets/placeholder.png
+-  python tools/make_textures.py --show     # also opens the result in the default image viewer
+-"""
+-import argparse
+-from pathlib import Path
+-
+-import numpy as np
+-from PIL import Image
+-
+-ROOT = Path(__file__).resolve().parents[1]
+-OUT = ROOT / 'public' / 'assets' / 'placeholder.png'
+-
+-SIZE, CELL, SEED = 256, 32, 1234
+-LIGHT, DARK, GROUT = (150, 146, 140), (132, 128, 122), (104, 100, 96)  # sRGB, neutral warm grey
+-
+-
+-def placeholder(size=SIZE, cell=CELL, seed=SEED):
+-    """Return the placeholder tile as an RGB uint8 array (size x size x 3); tiles seamlessly when size % cell == 0."""
+-    y, x = np.mgrid[0:size, 0:size]
+-    checker = ((x // cell + y // cell) % 2).astype(bool)
+-    img = np.where(checker[..., None], np.array(DARK, np.float32), np.array(LIGHT, np.float32))
+-    # soft 2 px grout on the top / left edge of every cell (the pattern wraps, so the tile stays seamless)
+-    gx, gy = x % cell, y % cell
+-    grout = np.maximum((gx < 2) * (1.0 - 0.4 * gx), (gy < 2) * (1.0 - 0.4 * gy))[..., None]
+-    img = img * (1 - grout) + np.array(GROUT, np.float32) * grout
+-    # fixed-seed grain, slightly stronger per cell than per pixel, so the tiles don't look flat
+-    rng = np.random.default_rng(seed)
+-    cells = size // cell
+-    per_cell = rng.normal(0, 3.0, (cells, cells))[y // cell, x // cell]
+-    per_px = rng.normal(0, 2.5, (size, size))
+-    img = img + (per_cell + per_px)[..., None]
+-    return np.clip(np.round(img), 0, 255).astype(np.uint8)
+-
+-
+-def main():
+-    """Command-line entry: generate and save the placeholder texture."""
+-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+-    ap.add_argument('--show', action='store_true', help='open the result after writing it')
+-    a = ap.parse_args()
+-    OUT.parent.mkdir(parents=True, exist_ok=True)
+-    im = Image.fromarray(placeholder(), 'RGB')
+-    im.save(OUT, optimize=True)
+-    print(f'wrote {OUT.relative_to(ROOT)} ({im.width}x{im.height}, {OUT.stat().st_size} bytes)')
+-    if a.show:
+-        im.show()
+-
+-
+-if __name__ == '__main__':
+-    main()
++"""
++Veilspire: procedural texture generator (reproducible, no network). Author: Claude
++
++Writes public/assets/placeholder.png - the 'missing texture' stand-in that src/world/Assets.js uses when a
++texture fails to load. It is a 256x256, seamlessly tiling, low-contrast warm-grey checker (8x8 cells of
++32 px) with soft grout lines and a little fixed-seed grain, so a missing texture reads as plain stone tiles
++in-game instead of the usual magenta error pattern. The same seed always produces the same file.
++
++Also writes public/assets/dot.png (roadmap step 5), the 256x256 soft round sprite used by the ambient particles in
++src/main.ts. It is white RGB with the shape entirely in alpha (a bright core plus a smooth falloff to exactly 0 at
++the edge), so mipmapping never pulls in dark fringes and the material colour tints it freely.
++
++  python tools/make_textures.py            # writes public/assets/placeholder.png and public/assets/dot.png
++  python tools/make_textures.py --show     # also opens the result in the default image viewer
++"""
++import argparse
++from pathlib import Path
++
++import numpy as np
++from PIL import Image
++
++ROOT = Path(__file__).resolve().parents[1]
++OUT = ROOT / 'public' / 'assets' / 'placeholder.png'
++DOT_OUT = ROOT / 'public' / 'assets' / 'dot.png'
++DOT_SIZE = 256
++
++SIZE, CELL, SEED = 256, 32, 1234
++LIGHT, DARK, GROUT = (150, 146, 140), (132, 128, 122), (104, 100, 96)  # sRGB, neutral warm grey
++
++
++def placeholder(size=SIZE, cell=CELL, seed=SEED):
++    """Return the placeholder tile as an RGB uint8 array (size x size x 3); tiles seamlessly when size % cell == 0."""
++    y, x = np.mgrid[0:size, 0:size]
++    checker = ((x // cell + y // cell) % 2).astype(bool)
++    img = np.where(checker[..., None], np.array(DARK, np.float32), np.array(LIGHT, np.float32))
++    # soft 2 px grout on the top / left edge of every cell (the pattern wraps, so the tile stays seamless)
++    gx, gy = x % cell, y % cell
++    grout = np.maximum((gx < 2) * (1.0 - 0.4 * gx), (gy < 2) * (1.0 - 0.4 * gy))[..., None]
++    img = img * (1 - grout) + np.array(GROUT, np.float32) * grout
++    # fixed-seed grain, slightly stronger per cell than per pixel, so the tiles don't look flat
++    rng = np.random.default_rng(seed)
++    cells = size // cell
++    per_cell = rng.normal(0, 3.0, (cells, cells))[y // cell, x // cell]
++    per_px = rng.normal(0, 2.5, (size, size))
++    img = img + (per_cell + per_px)[..., None]
++    return np.clip(np.round(img), 0, 255).astype(np.uint8)
++
++
++def dot(size=DOT_SIZE):
++    """Return the particle sprite as an RGBA uint8 array: white, with a radial alpha of a sharp core over a soft halo."""
++    c = (size - 1) / 2
++    y, x = np.mgrid[0:size, 0:size]
++    r = np.hypot(x - c, y - c) / (size / 2)  # 0 at the centre, 1 at the edge midpoints
++    core = np.exp(-(r / 0.16) ** 2)  # bright centre
++    halo = np.clip(1 - r, 0, 1) ** 2.2  # soft glow reaching exactly 0 at r = 1
++    a = np.clip(0.55 * core + 0.75 * halo, 0, 1)
++    rgba = np.empty((size, size, 4), np.uint8)
++    rgba[..., :3] = 255
++    rgba[..., 3] = np.round(a * 255).astype(np.uint8)
++    return rgba
++
++
++def main():
++    """Command-line entry: generate and save the placeholder texture."""
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument('--show', action='store_true', help='open the result after writing it')
++    a = ap.parse_args()
++    OUT.parent.mkdir(parents=True, exist_ok=True)
++    im = Image.fromarray(placeholder(), 'RGB')
++    im.save(OUT, optimize=True)
++    print(f'wrote {OUT.relative_to(ROOT)} ({im.width}x{im.height}, {OUT.stat().st_size} bytes)')
++    d = Image.fromarray(dot(), 'RGBA')
++    d.save(DOT_OUT, optimize=True)
++    print(f'wrote {DOT_OUT.relative_to(ROOT)} ({d.width}x{d.height}, {DOT_OUT.stat().st_size} bytes)')
++    if a.show:
++        im.show()
++
++
++if __name__ == '__main__':
++    main()

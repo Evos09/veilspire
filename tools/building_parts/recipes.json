@@ -1,0 +1,8 @@
+{
+  "_about": "Building recipes for tools/generate_buildings.py (roadmap step 7). One bay = parts.json 'bay' metres.",
+  "house": { "bays": [4, 3], "walls": "timber", "veranda": true, "roof": { "rise": 2.6 } },
+  "house_wide": { "bays": [5, 3], "walls": "timber", "veranda": true, "roof": { "rise": 2.4 } },
+  "two": { "bays": [4, 3], "walls": "timber", "veranda": true, "roof": { "rise": 0.8 },
+           "upper": { "bays": [3, 2], "height": 0.72, "roof": { "rise": 1.8 } } },
+  "kura": { "bays": [3, 3], "walls": "kura", "roof": { "rise": 2.0 } }
+}

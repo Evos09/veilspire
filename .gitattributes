@@ -1,0 +1,6 @@
+# Veilspire: keep text files LF in the repo and the working tree (Windows editors / scripts may write CRLF)
+* text=auto eol=lf
+*.glb binary
+*.png binary
+*.hdr binary
+*.blend binary

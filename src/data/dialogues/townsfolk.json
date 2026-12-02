@@ -1,0 +1,26 @@
+{
+  "_about": "Shared tree for the townsfolk (roadmap step 9, author Claude). {rumour} = this NPC's rumour, {npc} = NPC id (per-NPC flags).",
+  "id": "townsfolk",
+  "speaker": "{speaker}",
+  "portrait": "{model}",
+  "entry": [{ "goto": "rumour" }],
+  "nodes": {
+    "rumour": {
+      "lines": ["{rumour}"],
+      "choices": [
+        { "id": "ask_hayame", "text": "Do you know Master Hayame?", "if": { "notFlag": "asked_hayame:{npc}" }, "set": { "asked_hayame:{npc}": true }, "goto": "hayame" },
+        { "id": "share_onigiri", "text": "You look hungry. Take an onigiri.", "if": { "all": [{ "has": "onigiri" }, { "notFlag": "fed:{npc}" }] }, "set": { "fed:{npc}": true }, "effect": "share_onigiri", "goto": "thanks" },
+        { "id": "farewell", "text": "Farewell." }
+      ]
+    },
+    "hayame": {
+      "lines": [
+        { "if": { "step": [0, 1, 2, 3] }, "text": "Everyone knows her. She taught the Shogun, they say. She never smiles, but she lights a lantern at the shore every year." },
+        { "if": { "step": [4, 5, 6, 7] }, "text": "She has not left the dojo in days. Whatever you told her, it cut deep." }
+      ]
+    },
+    "thanks": {
+      "lines": ["For me? ... Thank you, ronin. Here, my grandmother swore by these. Take them before I change my mind."]
+    }
+  }
+}

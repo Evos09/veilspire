@@ -1,0 +1,80 @@
+{
+  "_about": "Clock-keeper Hina, chapter 9 (data/chapters.ts c9, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "hina",
+  "speaker": "Clock-keeper Hina",
+  "portrait": "monk",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "wind" }, "goto": "winding" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c9" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["(A woman in an oil-stained apron is taking apart a clock the size of a cartwheel.) Not now. Unless you know what a fusee chain is. No? Then not now."]
+    },
+    "meet": {
+      "lines": [
+        "You came through the ruins? Then you walked past his clocks, or what the years left of them. Engineer Tokiwa built them all over the old city on stone plinths, so anyone could look up from anywhere and know the hour. Three still stand.",
+        "They stopped on the night of the Binding. All of them, at the same minute. I've kept them oiled for twenty years. I can't make them go.",
+        "The beast in the ruins, the Unwound one, circles them. Round and round, from one to the next, as if it's looking for the right time and can't find it."
+      ],
+      "choices": [
+        { "id": "hina_who", "text": "Who was Tokiwa?", "goto": "who" },
+        { "id": "hina_wind", "text": "Can they be wound?", "goto": "wind" }
+      ]
+    },
+    "who": {
+      "lines": [
+        "My teacher. He used to say a clock is a promise that tomorrow will come at the right time. He kept three keys on a ring and never let anyone else touch them.",
+        "(She holds up a ring of three brass keys.) He left them with me the night he went up to the Spire."
+      ],
+      "goto": "wind"
+    },
+    "wind": {
+      "lines": [
+        "They have to be wound by hand, with the keys. Three of them: one in the old streets north of the town, one by the broken aqueduct to the west, one out toward the Beast's own ground.",
+        "I can't go out there. It knows me.",
+        "(She puts the ring of brass keys into your hand.)",
+        "Wind all three. If a clock can remember the hour, perhaps he can remember himself."
+      ],
+      "effect": "advance"
+    },
+    "winding": {
+      "lines": ["Three clocks, three keys. The old streets to the north, the aqueduct to the west, and out toward the Beast's ground. Turn each key until it stops, then a quarter more."]
+    },
+    "warden": {
+      "lines": [
+        "They're ticking. I can hear the nearest one from here, for the first time in twenty years.",
+        "(She is crying, and laughing, and trying to do both quietly.)",
+        "Go. Go and tell him what time it is."
+      ]
+    },
+    "return": {
+      "lines": [
+        "(You tell her what the soul said: the Spire is a clock. The ten of them were its springs. With them freed, it will open for one hour at dusk. Go up, ronin. He is waiting.)",
+        "An hour at dusk. Of course it's at dusk. He always said dusk was the only honest hour, because it admits it's ending.",
+        "(She takes back the keys and hangs them on a nail by the door, where she can see them.)"
+      ],
+      "goto": "gift"
+    },
+    "return_news": {
+      "lines": [
+        "The clocks started this morning. All three at once, with nobody winding them. So he's free.",
+        "(You tell her what the soul said: the Spire is a clock. The ten of them were its springs. With them freed, it will open for one hour at dusk. Go up, ronin. He is waiting.)",
+        "An hour at dusk. Of course it's at dusk. He always said dusk was the only honest hour, because it admits it's ending."
+      ],
+      "goto": "gift"
+    },
+    "gift": {
+      "lines": ["Take this. The mainspring from the first clock he ever made, when he was a boy. It's been wound tight for forty years, waiting to be let go. I think it's time it went somewhere."],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["(Somewhere out in the ruins, a clock strikes the hour.) Right on time. Go well, {name}."]
+    }
+  }
+}

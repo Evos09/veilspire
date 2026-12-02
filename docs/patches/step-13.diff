@@ -1,0 +1,393 @@
+diff --git a/index.html b/index.html
+index d397f65..d0bdfb4 100644
+--- a/index.html
++++ b/index.html
+@@ -90,6 +90,20 @@
+   #settingsPanel button.wait { border-color: var(--obj); color: var(--obj); }
+   #settingsPanel .swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; }
+   #settingsPanel .hint { opacity: .65; font-size: 0.75rem; }
++  #crafting { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 17; display: none; width: min(36rem, 94vw); max-height: 88vh; overflow-y: auto; padding: 1rem 1.25rem; background: rgba(12,10,8,.94); border: 0.0625rem solid rgba(232,194,106,.35); border-radius: 0.25rem; color: var(--ink); }
++  #crafting.show { display: block; }
++  #crafting h3 { margin: 0 0 0.6rem; font: 400 1.4rem Georgia, serif; letter-spacing: .25em; color: var(--gold); }
++  #crafting ul { list-style: none; margin: 0; padding: 0; }
++  #crafting li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.55rem 0; border-bottom: 0.0625rem solid rgba(255,255,255,.08); font-size: 0.875rem; }
++  #crafting li.locked { opacity: .6; }
++  #crafting small .ok { color: var(--good); } #crafting small .miss { color: var(--danger); }
++  #crafting i { color: var(--dim); font-size: 0.75rem; }
++  #crafting button { padding: 0.3rem 0.9rem; font: inherit; color: var(--ink); background: rgba(232,194,106,.12); border: 0.0625rem solid rgba(232,194,106,.5); border-radius: 0.1875rem; cursor: pointer; }
++  #crafting button:disabled { opacity: .4; cursor: default; }
++  #crafting .hint { color: var(--dim); font-size: 0.75rem; }
++  #travelFade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .4s; z-index: 40; }
++  #travelFade.show { opacity: 1; }
++  #fullmap { cursor: pointer; }
+   #journal { position: fixed; inset: 5vh 5vw; z-index: 16; display: none; gap: 1.5rem; padding: 1.375rem 1.75rem; background: rgba(12,10,8,.93); border: 0.0625rem solid rgba(232,194,106,.35); border-radius: 0.25rem; color: var(--ink); }
+   #journal.show { display: flex; }
+   #journal .jCol { flex: 1; min-width: 0; overflow-y: auto; }
+@@ -276,7 +290,7 @@
+   </div>
+ </div>
+ 
+-<div id="mapOverlay"><canvas id="fullmap" width="1024" height="1024"></canvas><div style="color:rgba(255,255,255,.6);font-size:0.75rem">M to close</div></div>
++<div id="mapOverlay"><canvas id="fullmap" width="1024" height="1024"></canvas><div style="color:rgba(255,255,255,.6);font-size:0.75rem">Click a discovered waypoint (ringed town / Spire) to fast travel · M to close</div></div>
+ 
+ <script type="module" src="/src/main.ts"></script>
+ </body>
+diff --git a/src/data/items.js b/src/data/items.js
+index f3c7622..3c832ef 100644
+--- a/src/data/items.js
++++ b/src/data/items.js
+@@ -64,6 +64,9 @@ const LIST = [
+   { id: 'onigiri', name: 'Onigiri', type: 'food', heal: 35, rarity: 'common', desc: 'A rice ball wrapped in nori. Restores 35 HP.' },
+   { id: 'healing_herb', name: 'Healing Herb', type: 'food', heal: 20, rarity: 'common', desc: 'Bitter, but it closes cuts. Restores 20 HP.' },
+   { id: 'dojo_elixir', name: 'Dojo Elixir', type: 'food', heal: 9999, rarity: 'rare', desc: 'Master Hayame\'s recipe. Fully restores HP.' },
++  // crafted (src/data/recipes.ts, roadmap step 13)
++  { id: 'herbal_salve', name: 'Herbal Salve', type: 'food', heal: 60, rarity: 'fine', desc: 'Healing herbs bound in slime gel. Restores 60 HP.' },
++  { id: 'ember_onigiri', name: 'Ember Onigiri', type: 'food', heal: 90, rarity: 'fine', desc: 'Rice grilled over a salamander tail. Restores 90 HP.' },
+ ];
+ 
+ // monster drops become materials automatically
+diff --git a/src/data/recipes.ts b/src/data/recipes.ts
+new file mode 100644
+index 0000000..e464f90
+--- /dev/null
++++ b/src/data/recipes.ts
+@@ -0,0 +1,23 @@
++/**
++ * Crafting recipes (roadmap step 13, optional). Author: Claude.
++ * Each recipe turns bag items (mostly monster drops) into food or charms through Inventory.craft(recipe).
++ * Item ids are those of src/data/items.js (monster drops are the slug of their name, e.g. 'boar_hide').
++ */
++
++export interface Recipe {
++  id: string;
++  /** What is made. */
++  out: { id: string; n: number };
++  /** What is used up. */
++  in: { id: string; n: number }[];
++  /** One line of flavour for the crafting panel. */
++  note: string;
++}
++
++export const RECIPES: Recipe[] = [
++  { id: 'herbal_salve', out: { id: 'herbal_salve', n: 1 }, in: [{ id: 'healing_herb', n: 2 }, { id: 'dew_gel', n: 1 }], note: 'Herbs pounded into slime gel. Heals far better than either.' },
++  { id: 'ember_onigiri', out: { id: 'ember_onigiri', n: 1 }, in: [{ id: 'onigiri', n: 2 }, { id: 'ember_tail', n: 1 }], note: 'Rice grilled over a salamander tail. Warm for hours.' },
++  { id: 'dojo_elixir', out: { id: 'dojo_elixir', n: 1 }, in: [{ id: 'healing_herb', n: 3 }, { id: 'wisp_dust', n: 2 }], note: 'Master Hayame\'s recipe: glowing dust steeped with herbs.' },
++  { id: 'omamori_hearth', out: { id: 'omamori_hearth', n: 1 }, in: [{ id: 'boar_hide', n: 3 }, { id: 'thorn_bristle', n: 2 }], note: 'A shrine charm stitched from hide and bristle.' },
++  { id: 'omamori_wind', out: { id: 'omamori_wind', n: 1 }, in: [{ id: 'captured_breeze', n: 1 }, { id: 'prism_feather', n: 2 }], note: 'A feather charm that holds a breath of wind.' },
++];
+diff --git a/src/main.ts b/src/main.ts
+index ce33c01..fa42152 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -24,6 +24,8 @@ import { MobLOD } from './world/MobLOD.js';
+ import { Interiors } from './world/Interiors.js';
+ import { Journal } from './ui/Journal.js';
+ import { Settings, keyName } from './ui/Settings.js';
++import { Crafting } from './ui/Crafting.js';
++import { FastTravel } from './world/FastTravel.js';
+ 
+ declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+ // accessibility / key bindings first: its key-remapping listener must run before every other key handler (ui/Settings.ts)
+@@ -94,7 +96,7 @@ $('settingsBtn').addEventListener('click', () => settings.toggle(true));
+ // the controls hint follows the key bindings
+ settings.subscribe(() => {
+   const k = (id: string) => keyName(settings.codeOf(id)), move = ['forward', 'left', 'back', 'right'].map(k).join('');
+-  $('title').querySelector('.keys').innerHTML = `${move} move · ${k('sprint')} sprint · ${k('jump')} jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · ${k('roll')} dodge roll · ${k('parry')} parry · ${k('draw')} draw / sheathe · ${k('eat')} eat · ${k('inventory')} inventory · ${k('talk')} talk · ${k('map')} map · ${k('journal')} journal · ${k('graphics')} graphics · ${k('settings')} settings · Enter chat`;
++  $('title').querySelector('.keys').innerHTML = `${move} move · ${k('sprint')} sprint · ${k('jump')} jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · ${k('roll')} dodge roll · ${k('parry')} parry · ${k('draw')} draw / sheathe · ${k('eat')} eat · ${k('inventory')} inventory · ${k('talk')} talk · ${k('map')} map · ${k('journal')} journal · ${k('craft')} crafting · ${k('graphics')} graphics · ${k('settings')} settings · Enter chat`;
+ });
+ const mobLOD = new MobLOD();
+ // grass density stays its own (reload-time) setting; with none saved it follows the preset (Low -> Grass: Low)
+@@ -164,11 +166,11 @@ const hud = {
+  * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
+  */
+ interface VeilState {
+-  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any; interiors: any; journal: any;
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any; interiors: any; journal: any; travel: any; crafting: any;
+   glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
+   region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
+ }
+-const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null, interiors: null, journal: null,
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null, interiors: null, journal: null, travel: null, crafting: null,
+   glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+ const timeU = { value: 0 };
+ 
+@@ -246,6 +248,9 @@ async function build() {
+     const g = c.getContext('2d')!; g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.1);
+   } });
+   state.interiors = new Interiors({ post, world: scene, player: state.player, toast: (t: string, c?: string) => hud.toast(t, c) }, state.places.userData.doors ?? []);
++  // optional roadmap step 13: fast travel between discovered waypoints (click them on the M map) and crafting (K)
++  state.travel = new FastTravel({ player: state.player, combat: state.combat, interiors: state.interiors, toast: (t: string, c?: string) => hud.toast(t, c) });
++  state.crafting = new Crafting({ inv: state.inv, player: state.player, loot: (t: string, c: string) => hud.loot(t, c), toast: (t: string, c?: string) => hud.toast(t, c) });
+   buildMaps();
+   setLoad('Ready', 1);
+   console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
+@@ -319,6 +324,7 @@ function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+   for (const t of TOWNS) {
+     const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
+     g.fillStyle = '#ffcf6a'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill();
++    if (state.travel?.known(t.id)) { g.strokeStyle = '#fff4d0'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 8.5 * scale, 0, 7); g.stroke(); } // waypoint
+     if (scale > 1) { g.font = '600 13px Segoe UI'; g.fillStyle = '#fff'; g.fillText(t.name, x, y - 10); }
+   }
+   const freed = state.inv.story.freed, pal = settings.palette(); // colour-blind safe when enabled (ui/Settings.ts)
+@@ -330,6 +336,7 @@ function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+   }
+   const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
+   g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
++  if (state.travel?.known('spire')) { g.strokeStyle = '#fff4d0'; g.lineWidth = 1.5; g.beginPath(); g.arc(sx, sy, 8.5 * scale, 0, 7); g.stroke(); }
+   if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
+   for (const pin of state.journal?.pins() ?? []) { // completed quest locations (journal pins)
+     const x = toMap(pin.p[0], size), y = toMap(pin.p[1], size);
+@@ -358,6 +365,13 @@ function drawMinimap() {
+   g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.stroke();
+   g.fillStyle = '#fff'; g.font = '700 12px Segoe UI'; g.textAlign = 'center'; g.fillText('N', s / 2, 14);
+ }
++// fast travel: click a discovered waypoint on the M map (world/FastTravel.ts)
++$('fullmap').addEventListener('click', (e: MouseEvent) => {
++  const c = $('fullmap') as HTMLCanvasElement, r = c.getBoundingClientRect();
++  const wx = ((e.clientX - r.left) / r.width - 0.5) * WORLD.size, wz = ((e.clientY - r.top) / r.height - 0.5) * WORLD.size;
++  const n = state.travel?.pick(wx, wz, WORLD.size * 0.03);
++  if (n && state.travel.travel(n.id)) { $('mapOverlay').classList.remove('show'); (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); }
++});
+ function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.6); }
+ 
+ // ------------------------------------------------------------------ HUD
+@@ -405,7 +419,14 @@ addEventListener('keydown', e => {
+     const show = e.code === 'KeyJ' ? !state.journal.open : false; state.journal.toggle(show);
+     if (!show) (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
+   }
+-  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
++  else if ((e.code === 'KeyK' || (e.code === 'Escape' && state.crafting.open)) && !P.typing && (!P.uiOpen || state.crafting.open)) { // crafting
++    const show = e.code === 'KeyK' ? !state.crafting.open : false; state.crafting.toggle(show);
++    if (!show) (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
++  }
++  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { // the mouse is freed so waypoints can be clicked
++    const m = $('mapOverlay'); m.classList.toggle('show');
++    if (m.classList.contains('show')) { drawFullMap(); document.exitPointerLock?.(); } else (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
++  }
+ });
+ 
+ // ------------------------------------------------------------------ loop
+@@ -441,7 +462,7 @@ function frame(now: number, manual = false) {
+   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+   const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
+   timeU.value = t;
+-  if (state.started) { state.combat.update(dt); P.update(dt, t); state.interiors.update(dt); }
++  if (state.started) { state.combat.update(dt); P.update(dt, t); state.interiors.update(dt); state.travel.update(dt); }
+   else { // title screen: slow cinematic orbit over the plains toward the Spire
+     const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
+     camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
+@@ -521,6 +542,7 @@ window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | nu
+   assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
+   hdrEnv, // the baked HDR environment (render/Environment.ts)
+   settings, // accessibility / key bindings (ui/Settings.ts)
++  get travel() { return state.travel; }, get crafting() { return state.crafting; }, // step 13 (world/FastTravel.ts, ui/Crafting.ts)
+   gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
+   mobLOD, // mob LOD / culling (world/MobLOD.ts); mobLOD.stats counts mobs per level each frame
+   get interiors() { return state.interiors; }, // door triggers / rooms (world/Interiors.ts)
+diff --git a/src/player/Inventory.js b/src/player/Inventory.js
+index 69cad2d..0e358a7 100644
+--- a/src/player/Inventory.js
++++ b/src/player/Inventory.js
+@@ -38,6 +38,26 @@ export class Inventory {
+     }
+     this.changed(); return true;
+   }
++  /**
++   * Craft a recipe (src/data/recipes.ts): use up its ingredients from the bag and add its output.
++   * Nothing changes if an ingredient is missing or the output does not fit.
++   * @param {{ out: { id: string, n: number }, in: { id: string, n: number }[] }} recipe
++   * @returns {boolean} whether the item was crafted
++   */
++  craft(recipe) {
++    const bag = id => this.slots.reduce((n, s) => n + (s?.id === id ? s.n : 0), 0); // equipped items are not ingredients
++    if (!recipe.in.every(i => bag(i.id) >= i.n)) return false;
++    const before = this.slots.map(s => s && { ...s });
++    for (const i of recipe.in) {
++      let left = i.n;
++      for (let k = 0; k < this.slots.length && left > 0; k++) {
++        const s = this.slots[k]; if (s?.id !== i.id) continue;
++        const take = Math.min(left, s.n); s.n -= take; left -= take; if (s.n <= 0) this.slots[k] = null;
++      }
++    }
++    if (!this.add(recipe.out.id, recipe.out.n)) { this.slots = before; this.changed(); return false; } // bag full: undo
++    return true;
++  }
+   removeAt(i, n = 1) { const s = this.slots[i]; if (!s) return; s.n -= n; if (s.n <= 0) this.slots[i] = null; this.changed(); }
+   // equip the item in bag slot i; whatever was worn goes back into that slot
+   equipAt(i) {
+diff --git a/src/ui/Crafting.ts b/src/ui/Crafting.ts
+new file mode 100644
+index 0000000..e6dccfc
+--- /dev/null
++++ b/src/ui/Crafting.ts
+@@ -0,0 +1,61 @@
++/**
++ * Crafting panel (K): lists the recipes of src/data/recipes.ts with what you have / need and crafts through
++ * Inventory.craft(recipe).
++ * Author: Claude (roadmap step 13, optional).
++ */
++import { RECIPES, type Recipe } from '../data/recipes.js';
++import { ITEMS } from '../data/items.js';
++
++export interface CraftingHost {
++  inv: any; // player/Inventory.js: count(id), craft(recipe)
++  player: any; // player/Player.js: uiOpen, keys
++  loot(text: string, color: string): void;
++  toast(text: string, color?: string): void;
++}
++
++const name = (id: string) => (ITEMS as Record<string, { name: string }>)[id]?.name ?? id;
++
++export class Crafting {
++  private el: HTMLElement;
++  private host: CraftingHost;
++
++  constructor(host: CraftingHost, parent: HTMLElement = document.body) {
++    this.host = host;
++    this.el = document.createElement('div'); this.el.id = 'crafting';
++    parent.append(this.el);
++    this.el.addEventListener('click', e => {
++      const b = (e.target as HTMLElement).closest('button'); if (!b) return;
++      if (b.name === 'close') this.toggle(false);
++      else if (b.dataset.recipe) this.craft(RECIPES.find(r => r.id === b.dataset.recipe)!);
++    });
++  }
++
++  get open() { return this.el.classList.contains('show'); }
++
++  /** Show / hide the panel (frees the mouse and freezes the player while open). */
++  toggle(show = !this.open) {
++    this.el.classList.toggle('show', show);
++    const P = this.host.player; P.uiOpen = show; P.keys.clear();
++    if (show) { document.exitPointerLock?.(); this.render(); }
++  }
++
++  /** Whether the bag holds everything a recipe needs. */
++  can(r: Recipe) { return r.in.every(i => this.host.inv.count(i.id) >= i.n); }
++
++  private craft(r: Recipe) {
++    if (this.host.inv.craft(r)) this.host.loot(`Crafted: ${name(r.out.id)}${r.out.n > 1 ? ` x${r.out.n}` : ''}`, '#e8c26a');
++    else this.host.toast(this.can(r) ? 'Your bag is full' : 'Missing ingredients', '#e0a060');
++    this.render();
++  }
++
++  private render() {
++    const inv = this.host.inv;
++    const rows = RECIPES.map(r => {
++      const ok = this.can(r);
++      const need = r.in.map(i => { const have = inv.count(i.id); return `<span class="${have >= i.n ? 'ok' : 'miss'}">${name(i.id)} ${have}/${i.n}</span>`; }).join(' · ');
++      return `<li class="${ok ? '' : 'locked'}"><div><b>${name(r.out.id)}</b>${r.out.n > 1 ? ` x${r.out.n}` : ''}<br><small>${need}</small><br><i>${r.note}</i></div>
++        <button data-recipe="${r.id}" ${ok ? '' : 'disabled'}>Craft</button></li>`;
++    }).join('');
++    this.el.innerHTML = `<h3>Crafting</h3><ul>${rows}</ul><p class="hint">Monster drops and food combine into better food and charms. K or Esc to close.</p><button name="close">Close</button>`;
++  }
++}
+diff --git a/src/ui/Settings.ts b/src/ui/Settings.ts
+index 1139cd0..f034472 100644
+--- a/src/ui/Settings.ts
++++ b/src/ui/Settings.ts
+@@ -25,7 +25,7 @@ export const ACTIONS: Action[] = [
+   { id: 'roll', label: 'Dodge roll', code: 'KeyQ' }, { id: 'parry', label: 'Parry', code: 'KeyC' },
+   { id: 'draw', label: 'Draw / sheathe', code: 'KeyX' }, { id: 'eat', label: 'Eat', code: 'KeyR' },
+   { id: 'talk', label: 'Talk', code: 'KeyF' }, { id: 'inventory', label: 'Inventory', code: 'KeyE' },
+-  { id: 'map', label: 'Map', code: 'KeyM' }, { id: 'journal', label: 'Journal', code: 'KeyJ' },
++  { id: 'map', label: 'Map', code: 'KeyM' }, { id: 'journal', label: 'Journal', code: 'KeyJ' }, { id: 'craft', label: 'Crafting', code: 'KeyK' },
+   { id: 'graphics', label: 'Graphics', code: 'KeyO' }, { id: 'settings', label: 'Settings', code: 'KeyP' },
+ ];
+ 
+diff --git a/src/world/FastTravel.ts b/src/world/FastTravel.ts
+new file mode 100644
+index 0000000..497678c
+--- /dev/null
++++ b/src/world/FastTravel.ts
+@@ -0,0 +1,90 @@
++/**
++ * Fast travel between waypoints at every town and at the Waking Spire.
++ * Author: Claude (roadmap step 13, optional).
++ *
++ * A waypoint is discovered by walking into it (a town's walls, or within 45 m of the Spire). Discovered waypoints are
++ * saved in localStorage under `veil.travel` and drawn on the maps. Clicking one on the M map travels there after a
++ * short fade. Travel is refused while fighting (a mob is chasing you, or you fought in the last few seconds),
++ * while inside a building, or while dead. The starting town is always known.
++ */
++import { TOWNS, SPAWN } from '../data/world.js';
++import { SPIRE } from './Places.js';
++
++export interface Waypoint { id: string; name: string; p: [number, number]; r: number }
++
++export interface TravelHost {
++  player: any; // pos, dead, spawn(x, z)
++  combat: any; // clock, lastFight, mobs
++  interiors: any; // room (null outside)
++  toast(text: string, color?: string): void;
++}
++
++export const STORAGE_KEY = 'veil.travel';
++
++export class FastTravel {
++  readonly nodes: Waypoint[];
++  private found = new Set<string>();
++  private host: TravelHost;
++  private t = 0;
++  private fade: HTMLElement;
++
++  constructor(host: TravelHost) {
++    this.host = host;
++    const towns = TOWNS as unknown as { id?: string; name: string; p: [number, number]; r: number }[];
++    this.nodes = [...towns.map((t, i) => ({ id: t.id ?? `town${i}`, name: t.name, p: t.p, r: t.r })),
++      { id: 'spire', name: 'The Waking Spire', p: SPIRE.p as [number, number], r: 45 }];
++    try { for (const id of JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')) this.found.add(String(id)); } catch { /* none saved */ }
++    const start = this.nodes.find(n => n.p[0] === SPAWN!.p[0] && n.p[1] === SPAWN!.p[1]); if (start) this.found.add(start.id);
++    this.fade = document.createElement('div'); this.fade.id = 'travelFade'; document.body.append(this.fade);
++  }
++
++  /** Whether a waypoint has been discovered. */
++  known(id: string) { return this.found.has(id); }
++
++  /** Discover waypoints the player reaches. Call every frame (checks twice a second). */
++  update(dt: number) {
++    if ((this.t -= dt) > 0) return; this.t = 0.5;
++    const P = this.host.player.pos;
++    for (const n of this.nodes) {
++      if (this.found.has(n.id) || Math.hypot(P.x - n.p[0], P.z - n.p[1]) > n.r) continue;
++      this.found.add(n.id); this.save();
++      this.host.toast(`Waypoint discovered: ${n.name}`, '#e8c26a');
++    }
++  }
++
++  /** Why travel is not possible right now, or null when it is. */
++  blocked(): string | null {
++    const H = this.host;
++    if (H.player.dead) return 'You cannot travel while down';
++    if (H.interiors?.room) return 'Step outside first';
++    if (H.combat.mobs.some((m: any) => m.aggro && !m.dead) || H.combat.clock - H.combat.lastFight < 4) return 'You cannot travel during a fight';
++    return null;
++  }
++
++  /**
++   * Travel to a discovered waypoint (fade out, move, fade in).
++   * @returns true if travel started
++   */
++  travel(id: string): boolean {
++    const n = this.nodes.find(x => x.id === id);
++    if (!n || !this.found.has(id)) return false;
++    const why = this.blocked(); if (why) { this.host.toast(why, '#e0a060'); return false; }
++    this.fade.classList.add('show');
++    setTimeout(() => {
++      const P = this.host.player, off = n.id === 'spire' ? 30 : 6; // just inside the town plaza / at the Spire's foot
++      P.spawn(n.p[0] + off, n.p[1] + off * 1.6);
++      this.host.toast(`Travelled to ${n.name}`, '#e8c26a');
++      setTimeout(() => this.fade.classList.remove('show'), 250);
++    }, 450);
++    return true;
++  }
++
++  /** Nearest discovered waypoint to a world point within `radius` metres, for map clicks. */
++  pick(x: number, z: number, radius: number): Waypoint | null {
++    let best: Waypoint | null = null, bd = radius;
++    for (const n of this.nodes) { const d = Math.hypot(x - n.p[0], z - n.p[1]); if (d < bd && this.found.has(n.id)) { bd = d; best = n; } }
++    return best;
++  }
++
++  private save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...this.found])); } catch { /* storage blocked */ } }
++}

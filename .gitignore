@@ -1,0 +1,12 @@
+node_modules/
+dist/
+__pycache__/
+*.blend1
+*.log
+dropbox/
+Zelda/
+public/catalog_thumbs/
+public/catalog_data.json
+.claude/
+assets_src/
+.env

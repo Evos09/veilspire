@@ -1,0 +1,120 @@
+{
+  "imported": {
+    "ph_hdri_autumn_meadow": {
+      "target": "assets/env.hdr",
+      "role": "Primary World IBL Sky HDRI"
+    },
+    "ph_tex_painted_plaster_wall": {
+      "target": "assets/textures/buildings/plaster.jpg",
+      "role": "Building PBR (plaster: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_weathered_planks": {
+      "target": "assets/textures/buildings/wood.jpg",
+      "role": "Building PBR (wood: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_dark_wooden_planks": {
+      "target": "assets/textures/buildings/wooddark.jpg",
+      "role": "Building PBR (wooddark: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_oak_wood_planks": {
+      "target": "assets/textures/buildings/woodl.jpg",
+      "role": "Building PBR (woodl: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_cobblestone_02": {
+      "target": "assets/textures/buildings/stone.jpg",
+      "role": "Building PBR (stone: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_clay_roof_tiles_02": {
+      "target": "assets/textures/buildings/roof.jpg",
+      "role": "Building PBR (roof: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_chinese_cedar_bark": {
+      "target": "assets/textures/buildings/hiwada.jpg",
+      "role": "Building PBR (hiwada: Albedo+Normal+Roughness)"
+    },
+    "ph_tex_cliff_side": {
+      "target": "assets/textures/terrain/rock.jpg",
+      "role": "Terrain Mountain Cliffs & Wet Boulders PBR"
+    },
+    "ph_mod_boulder_01": {
+      "target": "assets/flora/boulder.glb",
+      "role": "Photoscanned Hero Boulder (LOD0+LOD1)"
+    },
+    "ph_mod_rock_face_01": {
+      "target": "assets/flora/crag.glb",
+      "role": "Photoscanned Mountain Crag Outcrop (LOD0+LOD1)"
+    },
+    "ph_mod_rock_07": {
+      "target": "assets/flora/edgestone.glb",
+      "role": "Roadside & Riverbank Stone (LOD0+LOD1)"
+    },
+    "ph_mod_dead_tree_trunk": {
+      "target": "assets/flora/fallenlog.glb",
+      "role": "Mossy Forest Fallen Trunk (LOD0+LOD1)"
+    },
+    "ph_mod_Barrel_01": {
+      "target": "assets/props/barrel.glb",
+      "role": "Camp & Village Oak Barrel"
+    },
+    "ph_mod_wooden_crate_01": {
+      "target": "assets/props/crate.glb",
+      "role": "Camp & Village Supply Crate"
+    },
+    "ph_mod_stone_fire_pit": {
+      "target": "assets/props/firepit.glb",
+      "role": "Stone-Ringed Camp Hearth"
+    },
+    "ph_mod_treasure_chest": {
+      "target": "assets/props/chest.glb",
+      "role": "Sculpted Iron-Bound Treasure Chest"
+    },
+    "ph_mod_wooden_lantern_01": {
+      "target": "assets/props/lantern.glb",
+      "role": "Wooden Camp & Shrine Lantern"
+    },
+    "ph_mod_wooden_bucket_01": {
+      "target": "assets/props/bucket.glb",
+      "role": "Wooden Village & Camp Bucket"
+    },
+    "ph_mod_ceramic_pot": {
+      "target": "assets/props/ceramic_pot.glb",
+      "role": "Clay Amphora Village & Camp Pot"
+    },
+    "sf_1972_158_pair_of_guardian_kings_nio_2b0872d5": {
+      "target": "assets/props/guardian_nio.glb",
+      "role": "Japanese Nio Guardian Statues for Shrines & Ruins"
+    },
+    "ph_mod_shrub_02": {
+      "target": "assets/flora/bush.glb",
+      "role": "Botanical 3D Woodland Shrub (LOD0+LOD1)"
+    },
+    "ph_mod_flower_gazania": {
+      "target": "assets/flora/wildflower.glb",
+      "role": "Golden Meadow Wildflower Cluster (LOD0+LOD1)"
+    },
+    "ph_tex_leafy_grass": {
+      "target": "assets/textures/terrain/ground.jpg",
+      "role": "Terrain Meadow & Earth PBR (Albedo+Normal+Roughness)"
+    },
+    "ph_tex_ganges_river_pebbles": {
+      "target": "assets/textures/terrain/trail.jpg",
+      "role": "Terrain Roads, Trails & Riverbank Pebbles PBR"
+    },
+    "ph_tex_japanese_cedar_bark": {
+      "target": "assets/textures/flora/bark.jpg",
+      "role": "Tree Bark & Stumps PBR (Japanese Sugi Cedar)"
+    },
+    "ph_tex_rough_linen": {
+      "target": "assets/textures/props/linen.jpg",
+      "role": "Camp Tent & Banner Woven Linen PBR"
+    },
+    "sf_2020_215_pair_of_guardian_figures_zuishin_cb74e1": {
+      "target": "assets/props/guardian_zuishin.glb",
+      "role": "Japanese Zuishin Sanctuary Guardians for Shrines & Ruins"
+    },
+    "sf_2012_40_seated_zenki_and_koki_87781ebf": {
+      "target": "assets/props/guardian_zenki.glb",
+      "role": "Japanese Zenki & Koki Mountain Shrine Guardians"
+    }
+  }
+}

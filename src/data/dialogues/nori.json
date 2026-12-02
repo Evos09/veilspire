@@ -1,0 +1,71 @@
+{
+  "_about": "Kite-maker Nori, chapter 4 (data/chapters.ts c4, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "nori",
+  "speaker": "Kite-maker Nori",
+  "portrait": "merchant",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "signal" }, "goto": "signal" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c4" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Mind the lines! That kite is worth more than your sword. Probably."]
+    },
+    "meet": {
+      "lines": [
+        "You're Hayame's student? Good. Then you can climb.",
+        "I make kites. Signal kites, mostly, the kind with a fire-pot under the frame. General Sora Hisame taught the whole steppe to read the sky that way, by kite and by fire.",
+        "She read the weather for the army from the highest point above Kazehara. There's an old signal point up there, a ring of stones and a pole. Nobody has lit it since the Binding.",
+        "The Roc circles the steppe as if it's looking for something. I think it's looking for that fire."
+      ],
+      "choices": [
+        { "id": "nori_saw", "text": "What did she see from up there?", "goto": "saw" },
+        { "id": "nori_light", "text": "I'll light it.", "goto": "go" }
+      ]
+    },
+    "saw": {
+      "lines": [
+        "Everything, she said. Storms three days off. Armies by their dust. The Spire on a clear day, with its crown shining.",
+        "She used to say the sky never lies. It only mumbles."
+      ],
+      "goto": "go"
+    },
+    "go": {
+      "lines": ["Climb the high ground above town and light the signal fire. The wood is up there already, dry as bone. You can't miss the pole."],
+      "effect": "advance"
+    },
+    "signal": {
+      "lines": ["Up, {name}. The highest ground above town. Look for the pole with the red pennant."]
+    },
+    "warden": {
+      "lines": ["We saw it! The whole town came out to look. Old Fumi wept, and she never weeps. Now go and see if the Roc did."]
+    },
+    "return": {
+      "lines": [
+        "(You tell her what the soul said: from the sky she saw the Spire seal itself from within. The Shogun did not hide. He was locked in.)",
+        "Locked in? By whom?",
+        "... Never mind. You don't know either. I can see it on you.",
+        "The steppe saw your fire from three valleys away. The herders' children danced round their own little fires half the night.",
+        "Take this. Kite-silk. Lighter than anything, and it never snaps when the wind turns. Like her."
+      ],
+      "effect": "close"
+    },
+    "return_news": {
+      "lines": [
+        "You freed her without lighting the fire? Hm. I suppose the sky can manage without us.",
+        "(You tell her what the soul said: from the sky she saw the Spire seal itself from within. The Shogun did not hide. He was locked in.)",
+        "Locked in? By whom? ... Never mind. You don't know either. I can see it on you.",
+        "Take this. Kite-silk. Lighter than anything, and it never snaps when the wind turns. Like her."
+      ],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["When the wind is right I fly her old pattern. Grey and red. Look up sometimes, {name}."]
+    }
+  }
+}

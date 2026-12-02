@@ -1,0 +1,84 @@
+{
+  "_about": "Ferryman Isao, chapter 2 (data/chapters.ts c2, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "isao",
+  "speaker": "Ferryman Isao",
+  "portrait": "fisher",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "camp" }, "goto": "camp" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "at": "gate" }, "goto": "gate" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c2" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "if": { "at": "lantern" }, "goto": "lantern" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["The ferry doesn't run for the living today. The river's been strange. Come back when you've business on it."]
+    },
+    "meet": {
+      "lines": [
+        "You've the look of Hayame's dojo about you. The way you stand, like the ground owes you money.",
+        "I ferry the dead across the marsh. It's not as grim as it sounds. Mostly I listen.",
+        "Every night we float lanterns for the drowned, so they can find the river mouth and the sea past it. My grandfather went down with Admiral Ohtori's fleet. I float one for him.",
+        "Lately the lanterns are cut loose and sunk before they reach the river mouth. Masked men with white faces. The Hollow Choir, they call themselves.",
+        "And every night they sink them, the thing in the marsh grows wilder. The Matriarch. She was the Admiral, once. Her sailors called her mother."
+      ],
+      "choices": [
+        { "id": "isao_why", "text": "Why would anyone sink a lantern for the dead?", "goto": "why" },
+        { "id": "isao_where", "text": "Where is their camp?", "goto": "camp_go" }
+      ]
+    },
+    "why": {
+      "lines": [
+        "They say it's a kindness. That the dead should be let go, and the living should stop looking for them.",
+        "They say it like they believe it. That's the worst of it."
+      ],
+      "goto": "camp_go"
+    },
+    "camp_go": {
+      "lines": [
+        "Out in the Marches, on the dry ground toward the Matriarch's water. You'll see their fire and their white banners.",
+        "Break that camp, and the lanterns will float again. Mind the bog on the way. It doesn't care whose student you are."
+      ],
+      "effect": "advance"
+    },
+    "camp": {
+      "lines": ["Their fire still burns out there. I saw it from the ferry last night, and the lanterns went down one after another."]
+    },
+    "warden": {
+      "lines": ["The lanterns are floating again. Three nights now, and not one sunk. She'll be quieter. Go to her, {name}. Let her go home."]
+    },
+    "gate": {
+      "lines": ["You freed her. I felt the river change under the boat, like a held breath let go. Sit a moment."]
+    },
+    "return": {
+      "lines": [
+        "(You tell him what the soul said: find the woman in grey. She still has my name.)",
+        "Mother of the river fleets. My grandfather wrote that he'd follow her into the sea itself. I suppose he did.",
+        { "if": { "flag": "met_ren" }, "text": "And a masked man was waiting for you at the gate, the children say. A Choir mask. Mind yourself, {name}." },
+        "Come. There's one lantern I haven't floated. It's for her. It's at the water's edge, lit.",
+        "You push it off. My hands shake these days, and she'd want it done by someone who knows where she's been. There's a pearl in it for you, after."
+      ],
+      "effect": "advance"
+    },
+    "return_news": {
+      "lines": [
+        "You went to her before the Choir was even dealt with. Well. The river doesn't care about order.",
+        "(You tell him what the soul said: find the woman in grey. She still has my name.)",
+        "Mother of the river fleets. My grandfather wrote that he'd follow her into the sea itself. I suppose he did.",
+        { "if": { "flag": "met_ren" }, "text": "And a masked man was waiting for you at the gate, the children say. A Choir mask. Mind yourself, {name}." },
+        "Come. There's one lantern I haven't floated. It's for her, at the water's edge. You push it off. There's a pearl in it for you, after."
+      ],
+      "effect": "advance"
+    },
+    "lantern": {
+      "lines": ["It's by the water's edge, lit. Push it off gently. It knows the way to the sea better than we do."]
+    },
+    "done": {
+      "lines": ["The lanterns reach the sea now. Every one. When you're old, {name}, I'll float one for you. Not soon, mind."]
+    }
+  }
+}

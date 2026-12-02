@@ -1,0 +1,464 @@
+diff --git a/public/assets/manifest.json b/public/assets/manifest.json
+index 14b63bc..82fdada 100644
+--- a/public/assets/manifest.json
++++ b/public/assets/manifest.json
+@@ -121,5 +121,11 @@
+     "temple_nodachi": "assets/icons/temple_nodachi.png",
+     "uminari": "assets/icons/uminari.png",
+     "zenmai": "assets/icons/zenmai.png"
++  },
++  "buildings_gen": {
++    "house": "assets/buildings/gen/house.glb",
++    "house_wide": "assets/buildings/gen/house_wide.glb",
++    "two": "assets/buildings/gen/two.glb",
++    "kura": "assets/buildings/gen/kura.glb"
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/src/main.ts b/src/main.ts
+index c40e261..f27a231 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -183,12 +183,15 @@ async function build() {
+   catch (e) { assetFailed('manifest', 'assets/manifest.json', e, 'continuing without it'); }
+   if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
+   // models: one failing category never blocks the others (and each resolves with whatever did load)
+-  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig()]);
+-  const [buildingGLB, floraGLB] = loads.map((r, i) => {
++  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig(), preload('buildings_gen')]);
++  const [staticBuildingGLB, floraGLB, , genBuildingGLB] = loads.map((r, i) => {
+     if (r.status === 'fulfilled') return r.value;
+-    assetFailed(['building models', 'flora models', 'character models'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/'][i], r.reason, 'using the procedural versions');
++    assetFailed(['building models', 'flora models', 'character models', 'generated buildings'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/', 'assets/buildings/gen/'][i], r.reason, i === 3 ? 'using the static building models' : 'using the procedural versions');
+     return {};
+   });
++  // modular buildings (tools/generate_buildings.py, roadmap step 7) replace the static models they share a name with;
++  // a generated file that failed to load leaves its static model in place
++  const buildingGLB = { ...staticBuildingGLB, ...genBuildingGLB };
+   setLoad('Dreaming the continent…', 0);
+   try { state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6)); }
+   catch (e) { throw new Error('the terrain bake failed (src/world/Land.js loadLand) and the world cannot exist without it', { cause: e }); }
+diff --git a/src/world/Assets.js b/src/world/Assets.js
+index c402826..27e0836 100644
+--- a/src/world/Assets.js
++++ b/src/world/Assets.js
+@@ -163,15 +163,18 @@ export function loadTextureAsync(path, opts = {}) {
+ }
+ // All meshes of a GLB scene (one per material) as geometries baked into a shared frame: scaled so the
+ // whole model is `height` tall, base at y=0, centred on x/z. Used for instanced buildings and flora.
++// `markers` holds the same-frame position of every named non-mesh node (e.g. the "Door" entrance marker that
++// tools/generate_buildings.py adds, roadmap step 7).
+ export function prefabParts(scene, height) {
+-  const meshes = []; scene.updateMatrixWorld(true);
+-  scene.traverse(o => { if (o.isMesh) meshes.push(o); });
++  const meshes = [], nodes = []; scene.updateMatrixWorld(true);
++  scene.traverse(o => { if (o.isMesh) meshes.push(o); else if (o.name && !o.children.length && o !== scene) nodes.push(o); });
+   if (!meshes.length) return null;
+   const geos = meshes.map(m => m.geometry.clone().applyMatrix4(m.matrixWorld));
+   const box = new THREE.Box3(); geos.forEach(g => { g.computeBoundingBox(); box.union(g.boundingBox); });
+   const k = height / Math.max(1e-3, box.max.y - box.min.y), cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+   const parts = geos.map((g, i) => { g.translate(-cx, -box.min.y, -cz).scale(k, k, k); g.computeBoundingSphere(); return { geometry: g, material: meshes[i].material }; });
+-  return { parts, width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * k, height };
++  const markers = Object.fromEntries(nodes.map(o => [o.name, new THREE.Vector3().setFromMatrixPosition(o.matrixWorld).sub(new THREE.Vector3(cx, box.min.y, cz)).multiplyScalar(k)]));
++  return { parts, width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * k, height, markers };
+ }
+ // Collapse a GLB scene into one geometry + material (TRELLIS outputs one textured mesh), scaled so
+ // its bounding box has the given height, base at y=0, centred on x/z.
+diff --git a/src/world/Places.js b/src/world/Places.js
+index d1bb0d2..343fdc9 100644
+--- a/src/world/Places.js
++++ b/src/world/Places.js
+@@ -314,7 +314,7 @@ function makeColliders() {
+ export function buildPlaces(land, glowMats, prefabs = {}) {
+   const col = makeColliders();
+   const group = new THREE.Group(); group.name = 'places';
+-  const T = textures(), M = materials(T), beacons = [];
++  const T = textures(), M = materials(T), beacons = [], doors = [];
+   const pre = {}; // AI building models normalised to height 1, with their footprint width
+   for (const [k, obj] of Object.entries(prefabs)) { // Blender buildings: normalised to height 1; windows / lantern fires glow at night
+     const pm = prefabParts(obj, 1); if (!pm) continue; pre[k] = pm;
+@@ -333,6 +333,10 @@ export function buildPlaces(land, glowMats, prefabs = {}) {
+     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), sc = new THREE.Vector3();
+     for (const [kind, list] of Object.entries(B.inst)) { // AI-generated buildings, one instanced mesh per kind
+       const pm = pre[kind]; if (!pm) continue;
++      if (pm.markers?.Door) list.forEach(([x, y, z, ry, w]) => { // entrances of generated buildings (door triggers, roadmap step 8)
++        const p = pm.markers.Door.clone().applyMatrix4(m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, ry), sc.setScalar(w / pm.width)));
++        doors.push({ id: `${name}:${doors.length}`, kind, town: name, x: p.x, y: p.y, z: p.z, ry });
++      });
+       for (const part of pm.parts) {
+         const im = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+         list.forEach(([x, y, z, ry, w], i) => { const k = w / pm.width; im.setMatrixAt(i, m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, ry), sc.set(k, k, k))); });
+@@ -367,7 +371,7 @@ export function buildPlaces(land, glowMats, prefabs = {}) {
+       if (Math.abs(Math.sin(a * 2)) < 0.22) continue;
+       const dist = 34 + r() * (t.r - 48), x = tx + Math.cos(a) * dist, z = tz + Math.sin(a) * dist, y = land.heightAt(x, z);
+       const w = 7 + r() * 5, d = 5.5 + r() * 3.5, h = 3.2 + r() * 1.2, ry = Math.atan2(-Math.cos(a), -Math.sin(a));
+-      const roll = r(), kind = roll < 0.2 ? 'two' : roll < 0.32 ? 'kura' : 'house';
++      const roll = r(), kind = roll < 0.2 ? 'two' : roll < 0.32 ? 'kura' : roll < 0.55 && pre.house_wide ? 'house_wide' : 'house';
+       const [sw, sd, sh] = [snap(w - 6, 3) + 6, snap(d - 6, 2) + 6, snap(h - 3, 1) + 3.2];
+       col.box(x, z, ry, sw / 2 + 0.45, sd / 2 + 0.45, y + sh + (kind === 'two' ? 7 : 4));
+       glbOr(B, pre[kind] ? kind : 'house', x, y, z, ry, w + 2, () => stamp(B, `${kind}:${sw}:${sd}:${sh}:${Math.floor(r() * 2)}`, P => house(P, 0, 0, 0, 0, sw, sd, sh, r, kind), x, y, z, ry));
+@@ -454,6 +458,7 @@ export function buildPlaces(land, glowMats, prefabs = {}) {
+   group.add(crown); glowMats.push({ mat: crown.material, day: 2, night: 6 });
+   group.userData.crown = crown;
+   group.userData.colliders = col;
++  group.userData.doors = doors; // [{ id, kind, town, x, y, z, ry }] entrance of every generated building (see flush)
+ 
+   const beaconMat = new THREE.MeshStandardMaterial({ color: '#fff0b0', emissive: '#ffb830', emissiveIntensity: 1.5, roughness: 0.2, flatShading: true });
+   glowMats.push({ mat: beaconMat, day: 1.2, night: 4 });
+diff --git a/tools/blender/build_parts.py b/tools/blender/build_parts.py
+new file mode 100644
+index 0000000..e44c41a
+--- /dev/null
++++ b/tools/blender/build_parts.py
+@@ -0,0 +1,95 @@
++"""
++Veilspire: modular building parts (roadmap step 7). Author: Claude
++
++Builds the kit that tools/generate_buildings.py assembles into whole buildings and writes each part to
++tools/building_parts/<part>.glb (plus parts.json with the kit's dimensions). The parts reuse the materials and
++detail builders of tools/blender/build_props.py, so generated buildings match the hand-built ones.
++
++Kit conventions (Blender units = metres, Z up; glTF export converts to Y up):
++  BAY   = 2.0   width of one wall bay (x from -BAY/2 to +BAY/2)
++  STORY = 3.8   wall height of one storey (z from 0 to STORY; the generator lifts it onto the plinth)
++  walls stand on the y = 0 plane with their outside facing -y
++  foundation  1 x 1 x 1 stone block, centred on x/y, base at z = 0 (the generator scales it to the footprint)
++  roof_hip    hip roof for an 8 x 6 m footprint with a rise of ROOF_RISE, eaves at z = 0 (scaled per building)
++
++  blender -b -P tools/blender/build_parts.py -- tools/building_parts
++"""
++import os
++import sys
++import json
++
++sys.path.insert(0, os.path.dirname(__file__))
++import bpy  # noqa: E402,F401
++import lib  # noqa: E402
++from lib import Builder  # noqa: E402
++from build_props import M, shoji, hip_roof  # noqa: E402
++
++OUT = lib.out_dir('tools/building_parts')
++BAY, STORY, ROOF_W, ROOF_D, ROOF_RISE = 2.0, 3.8, 8.0, 6.0, 2.5
++
++
++def beams(b, m, w, h):
++    """Horizontal wooden tie beams across the outside face of a wall bay."""
++    for zz in (0.35, h * 0.58, h - 0.1):
++        b.box((w + 0.02, 0.14, 0.18), (0, -0.13, zz), m['wood'], bevel=0.015)
++
++
++def wall(b, m, kind='plain'):
++    """One BAY-wide wall bay: plaster panel, left post, tie beams; 'window' adds a shoji, 'door' a sliding door."""
++    h = STORY
++    b.box((BAY, 0.2, h), (0, 0, h / 2), m['plaster'])
++    b.box((0.26, 0.26, h + 0.05), (-BAY / 2, 0, h / 2), m['wood'], bevel=0.02)
++    beams(b, m, BAY, h)
++    if kind == 'window':
++        shoji(b, m, 0, -0.15, h * 0.42, BAY - 0.5, h * 0.36, 'y-')
++    elif kind == 'door':
++        for k in (-1, 1): b.box((0.62, 0.08, 2.0), (k * 0.32, -0.16, 1.0), m['wood'], bevel=0.01)
++        for k in range(8): b.box((0.03, 0.1, 1.9), (-0.55 + k * 0.157, -0.2, 1.0), m['lattice'])
++        for k in range(4): b.box((0.36, 0.02, 0.6), (-0.57 + k * 0.38, -0.45, 1.9), m['noren'])  # noren curtain
++        b.cyl(0.02, 1.6, (0, -0.45, 2.22), m['woodl'], rot=(0, 90, 0), verts=6)
++
++
++def wall_kura(b, m, door=False):
++    """Storehouse bay: thick plaster with a namako (tile-grid) lower band; `door` adds the black iron door."""
++    h = STORY + 0.6
++    b.box((BAY, 0.3, h), (0, 0, h / 2), m['plaster'])
++    b.box((BAY + 0.02, 0.35, h * 0.35), (0, 0, h * 0.175), m['namako'])
++    for i in range(4):
++        b.box((0.05, 0.02, h * 0.45), (-BAY / 2 + 0.25 + i * 0.5, -0.19, h * 0.175), m['plaster'], rot=(0, 45, 0))
++    if door:
++        b.box((1.4, 0.25, 2.1), (0, -0.2, 1.05), m['black'], bevel=0.04)
++        for k in (-1, 1): b.box((0.65, 0.3, 2.0), (k * 1.1, -0.22, 1.05), m['plaster'], rot=(0, 0, k * 25), bevel=0.04)
++        b.box((0.9, 0.2, 0.8), (0, -0.15, h * 0.78), m['black'], bevel=0.03)
++
++
++def veranda(b, m):
++    """One bay of engawa (raised wooden walkway) with its outer post."""
++    b.box((BAY, 1.2, 0.14), (0, -0.6, -0.05), m['woodl'], bevel=0.02)
++    b.box((0.18, 0.18, STORY), (-BAY / 2, -1.1, STORY / 2), m['wood'], bevel=0.02)
++
++
++PARTS = {
++    'foundation': lambda b, m: b.box((1, 1, 1), (0, 0, 0.5), m['stone'], bevel=0.02),
++    'floor': lambda b, m: b.box((1, 1, 0.15), (0, 0, 0.075), m['woodl'], bevel=0.01),
++    'wall': lambda b, m: wall(b, m),
++    'wall_window': lambda b, m: wall(b, m, 'window'),
++    'wall_door': lambda b, m: wall(b, m, 'door'),
++    'wall_kura': lambda b, m: wall_kura(b, m),
++    'wall_kura_door': lambda b, m: wall_kura(b, m, door=True),
++    'post': lambda b, m: b.box((0.26, 0.26, STORY + 0.05), (0, 0, STORY / 2), m['wood'], bevel=0.02),
++    'veranda': veranda,
++    'roof_hip': lambda b, m: hip_roof(b, m['roof'], ROOF_W, ROOF_D, ROOF_RISE, 1.2, 0.45, 0, m['ridge']),
++}
++
++if __name__ == '__main__':
++    only = sys.argv[sys.argv.index('--') + 2:] if '--' in sys.argv and len(sys.argv) > sys.argv.index('--') + 2 else None
++    for name, fn in PARTS.items():
++        if only and name not in only: continue
++        lib.reset(); b = Builder()
++        fn(b, M())
++        b.join()
++        lib.export(os.path.join(OUT, f'{name}.glb'), animations=False)
++    with open(os.path.join(OUT, 'parts.json'), 'w', newline='\n') as f:
++        json.dump({'bay': BAY, 'story': STORY, 'roof': {'w': ROOF_W, 'd': ROOF_D, 'rise': ROOF_RISE}, 'parts': sorted(PARTS)}, f, indent=2)
++        f.write('\n')
++    print('DONE parts', OUT)
+diff --git a/tools/blender/build_props.py b/tools/blender/build_props.py
+index d362b27..5cc2973 100644
+--- a/tools/blender/build_props.py
++++ b/tools/blender/build_props.py
+@@ -307,15 +307,16 @@ def pillar(b):
+ BUILD = {'buildings': dict(house=house, two=two, kura=kura, pagoda=pagoda, torii=torii, lantern=lantern, sakura=sakura),
+          'flora': dict(umbrella=umbrella, autumn=autumn, pine=pine, snowpine=lambda b: pine(b, True), willow=willow, deadtree=deadtree, glowtree=glowtree,
+                        palm=palm, boulder=boulder, reeds=reeds, crystal=crystal, obsidian=obsidian, cactus=cactus, coral=coral, gear=gear, pillar=pillar)}
+-only = sys.argv[sys.argv.index('--') + 2:] if '--' in sys.argv and len(sys.argv) > sys.argv.index('--') + 2 else None
+-for cat, fns in BUILD.items():
+-    os.makedirs(os.path.join(BASE, cat), exist_ok=True)
+-    for name, fn in fns.items():
+-        if only and name not in only and cat not in only: continue
+-        lib.reset(); b = Builder()
+-        if cat == 'buildings': fn(b, M())
+-        else: fn(b)
+-        b.join()
+-        lib.preview(os.path.join(PREVIEW, f'{cat}_{name}.png'), res=(360, 360), elev=20)
+-        lib.export(os.path.join(BASE, cat, f'{name}.glb'), animations=False)
+-print('DONE props')
++if __name__ == '__main__':  # (tools/blender/build_parts.py imports the helpers above without building everything)
++    only = sys.argv[sys.argv.index('--') + 2:] if '--' in sys.argv and len(sys.argv) > sys.argv.index('--') + 2 else None
++    for cat, fns in BUILD.items():
++        os.makedirs(os.path.join(BASE, cat), exist_ok=True)
++        for name, fn in fns.items():
++            if only and name not in only and cat not in only: continue
++            lib.reset(); b = Builder()
++            if cat == 'buildings': fn(b, M())
++            else: fn(b)
++            b.join()
++            lib.preview(os.path.join(PREVIEW, f'{cat}_{name}.png'), res=(360, 360), elev=20)
++            lib.export(os.path.join(BASE, cat, f'{name}.glb'), animations=False)
++    print('DONE props')
+diff --git a/tools/building_parts/parts.json b/tools/building_parts/parts.json
+new file mode 100644
+index 0000000..19c962d
+--- /dev/null
++++ b/tools/building_parts/parts.json
+@@ -0,0 +1,21 @@
++{
++  "bay": 2.0,
++  "story": 3.8,
++  "roof": {
++    "w": 8.0,
++    "d": 6.0,
++    "rise": 2.5
++  },
++  "parts": [
++    "floor",
++    "foundation",
++    "post",
++    "roof_hip",
++    "veranda",
++    "wall",
++    "wall_door",
++    "wall_kura",
++    "wall_kura_door",
++    "wall_window"
++  ]
++}
+diff --git a/tools/building_parts/recipes.json b/tools/building_parts/recipes.json
+new file mode 100644
+index 0000000..ef43ab2
+--- /dev/null
++++ b/tools/building_parts/recipes.json
+@@ -0,0 +1,8 @@
++{
++  "_about": "Building recipes for tools/generate_buildings.py (roadmap step 7). One bay = parts.json 'bay' metres.",
++  "house": { "bays": [4, 3], "walls": "timber", "veranda": true, "roof": { "rise": 2.6 } },
++  "house_wide": { "bays": [5, 3], "walls": "timber", "veranda": true, "roof": { "rise": 2.4 } },
++  "two": { "bays": [4, 3], "walls": "timber", "veranda": true, "roof": { "rise": 0.8 },
++           "upper": { "bays": [3, 2], "height": 0.72, "roof": { "rise": 1.8 } } },
++  "kura": { "bays": [3, 3], "walls": "kura", "roof": { "rise": 2.0 } }
++}
+diff --git a/tools/generate_buildings.py b/tools/generate_buildings.py
+new file mode 100644
+index 0000000..404c314
+--- /dev/null
++++ b/tools/generate_buildings.py
+@@ -0,0 +1,175 @@
++"""
++Veilspire: modular building generator (roadmap step 7). Author: Claude
++
++Assembles whole buildings from the part kit in tools/building_parts/ (built by tools/blender/build_parts.py) by
++following the recipes in tools/building_parts/recipes.json. For each recipe it writes:
++  public/assets/buildings/gen/<name>.glb   the building (one mesh per material) plus an empty node "Door" at the
++                                           entrance, which the game uses for door triggers
++  assets_src/previews/gen_<name>.png       a quick Workbench render
++It also adds the building to the "buildings_gen" section of public/assets/manifest.json. src/world/Places.js
++prefers those generated models over the static public/assets/buildings/*.glb and falls back to the static ones
++if one is missing.
++
++The roadmap suggested three-gltf-exporter, but that is a JavaScript library, so the assembly runs in Blender's
++Python (the same toolchain as the rest of tools/blender). This script is an ordinary Python CLI that starts
++Blender itself:
++
++  python tools/generate_buildings.py                 # every recipe
++  python tools/generate_buildings.py house kura      # just these
++  python tools/generate_buildings.py --parts         # rebuild the part kit first
++  BLENDER=/path/to/blender python tools/generate_buildings.py
++
++Recipe fields (metres; one bay = parts.json "bay"):
++  bays [x, z]      footprint in bays (width along the front, depth)
++  walls            "timber" (plaster + posts + shoji) or "kura" (storehouse)
++  veranda          engawa along the front (timber only)
++  roof             {"rise": m}: hip roof rise above the eaves
++  upper            optional second storey: {"bays": [x, z], "height": 0..1 of a storey, "roof": {...}}
++"""
++import json
++import math
++import os
++import subprocess
++import sys
++
++ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
++PARTS = os.path.join(ROOT, 'tools', 'building_parts')
++OUT = os.path.join(ROOT, 'public', 'assets', 'buildings', 'gen')
++MANIFEST = os.path.join(ROOT, 'public', 'assets', 'manifest.json')
++PREVIEW = os.path.join(ROOT, 'assets_src', 'previews')
++DEFAULT_BLENDER = r'C:/Users/HP/BlenderPortable/Blender Foundation/Blender 5.2/blender.exe'
++
++try:
++    import bpy  # present only when Blender runs this file
++except ImportError:
++    bpy = None
++
++
++# ---------------------------------------------------------------- CLI (plain Python)
++def cli():
++    """Run Blender on this file (and on build_parts.py first when asked or when the kit is missing)."""
++    args = list(sys.argv[1:])
++    blender = os.environ.get('BLENDER', DEFAULT_BLENDER)
++    if '--parts' in args or not os.path.exists(os.path.join(PARTS, 'parts.json')):
++        args = [a for a in args if a != '--parts']
++        subprocess.run([blender, '-b', '-P', os.path.join(ROOT, 'tools', 'blender', 'build_parts.py'), '--', PARTS], check=True)
++    res = subprocess.run([blender, '-b', '-P', os.path.abspath(__file__), '--', *args], capture_output=True, text=True)
++    for line in res.stdout.splitlines():
++        if line.startswith(('GEN ', 'EXPORTED', 'DONE')): print(line)
++    if res.returncode or 'DONE generate_buildings' not in res.stdout:
++        sys.stderr.write(res.stdout[-4000:] + res.stderr[-4000:])
++        sys.exit(res.returncode or 1)
++    update_manifest([ln.split()[1] for ln in res.stdout.splitlines() if ln.startswith('GEN ')])
++
++
++def update_manifest(names):
++    """Point manifest.json "buildings_gen" at the generated files (keeps the file's key order and LF endings)."""
++    with open(MANIFEST, encoding='utf-8') as f:
++        man = json.load(f)
++    gen = man.setdefault('buildings_gen', {})
++    for n in names:
++        gen[n] = f'assets/buildings/gen/{n}.glb'
++    with open(MANIFEST, 'w', encoding='utf-8', newline='\n') as f:
++        json.dump(man, f, indent=2)
++        f.write('\n')
++    print('manifest: buildings_gen =', ', '.join(sorted(gen)))
++
++
++# ---------------------------------------------------------------- assembly (inside Blender)
++def blender_main():
++    """Build every requested recipe; prints 'GEN <name> ...' per building and 'DONE generate_buildings'."""
++    from mathutils import Matrix
++    sys.path.insert(0, os.path.join(ROOT, 'tools', 'blender'))
++    import lib
++
++    with open(os.path.join(PARTS, 'parts.json')) as f: kit = json.load(f)
++    with open(os.path.join(PARTS, 'recipes.json')) as f: recipes = json.load(f)
++    BAY, STORY, RW, RD, RR = kit['bay'], kit['story'], kit['roof']['w'], kit['roof']['d'], kit['roof']['rise']
++    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
++    only = [a for a in argv if not a.startswith('-')]
++    os.makedirs(OUT, exist_ok=True); os.makedirs(PREVIEW, exist_ok=True)
++
++    for name, rc in recipes.items():
++        if name.startswith('_') or (only and name not in only): continue
++        lib.reset()
++        tpl, mats, placed = {}, {}, []
++
++        def part(p):
++            """Import a kit part once; its materials are merged by name with the other parts'."""
++            if p not in tpl:
++                before = set(bpy.data.objects)
++                bpy.ops.import_scene.gltf(filepath=os.path.join(PARTS, f'{p}.glb'))
++                new = [o for o in bpy.data.objects if o not in before]
++                mesh = next(o for o in new if o.type == 'MESH')
++                mw = mesh.matrix_world.copy(); mesh.parent = None; mesh.matrix_world = mw
++                for o in new:
++                    if o is not mesh: bpy.data.objects.remove(o)
++                for s in mesh.material_slots:
++                    s.material = mats.setdefault(s.material.name.split('.')[0], s.material)
++                tpl[p] = mesh
++            return tpl[p]
++
++        def put(p, x, y, z, rot=0.0, scale=(1, 1, 1)):
++            """Place a copy of part `p` at (x, y, z), turned `rot` degrees about Z and scaled."""
++            t = part(p)
++            o = t.copy(); o.data = t.data.copy(); bpy.context.scene.collection.objects.link(o)
++            o.matrix_world = Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(rot), 4, 'Z') @ Matrix.Diagonal((*scale, 1)) @ t.matrix_world
++            placed.append(o)
++            return o
++
++        def storey(bx, bz, z0, walls, height=1.0, door=True, veranda=False):
++            """Walls of one storey around a bx x bz bay footprint standing at z0 (each side's first post is its corner)."""
++            w, d = bx * BAY, bz * BAY
++            kura = walls == 'kura'
++            for rot, n, side in ((0, bx, 'front'), (180, bx, 'back'), (-90, bz, 'left'), (90, bz, 'right')):
++                for i in range(n):
++                    u = -n * BAY / 2 + BAY * (i + 0.5)  # bay centre along the side, left to right seen from outside
++                    mid = i == n // 2
++                    if kura: p = 'wall_kura_door' if (side == 'front' and mid and door) else 'wall_kura'
++                    elif side == 'front': p = 'wall_door' if (mid and door) else 'wall_window'
++                    elif side == 'back': p = 'wall_window' if i % 2 else 'wall'
++                    else: p = 'wall_window' if 0 < i < n - 1 or n <= 2 else 'wall'
++                    x, y = {'front': (u, -d / 2), 'back': (-u, d / 2), 'left': (-w / 2, -u), 'right': (w / 2, u)}[side]
++                    put(p, x, y, z0, rot, (1, 1, height))
++                    if veranda and side == 'front': put('veranda', x, y, z0)
++            if veranda:
++                put('post', w / 2, -d / 2 - 1.1, z0, 0, (0.7, 0.7, height))  # the veranda's last post
++
++        walls = rc.get('walls', 'timber')
++        bx, bz = rc['bays']
++        w, d = bx * BAY, bz * BAY
++        veranda = rc.get('veranda', False) and walls != 'kura'
++        put('foundation', 0, 0, 0, 0, (w + 0.8, d + 0.8, 0.9))
++        put('floor', 0, 0, 0.85, 0, (w + 0.3, d + 0.3, 1))
++        base = 1.0
++        storey(bx, bz, base, walls, veranda=veranda)
++        eave = base + STORY + (0.6 if walls == 'kura' else 0)
++        put('roof_hip', 0, 0, eave, 0, (w / RW, d / RD, rc.get('roof', {}).get('rise', 2.5) / RR))
++        up = rc.get('upper')
++        if up:
++            ubx, ubz = up['bays']; h = up.get('height', 0.75)
++            z1 = eave + 0.2
++            put('floor', 0, 0, z1 - 0.15, 0, (ubx * BAY + 0.3, ubz * BAY + 0.3, 1))
++            storey(ubx, ubz, z1, walls, height=h, door=False)
++            put('roof_hip', 0, 0, z1 + STORY * h, 0, (ubx * BAY / RW, ubz * BAY / RD, up.get('roof', {}).get('rise', 2.0) / RR))
++
++        # one object (one primitive per material) plus the entrance marker
++        for t in tpl.values(): bpy.data.objects.remove(t)
++        bpy.ops.object.select_all(action='DESELECT')
++        for o in placed: o.select_set(True)
++        bpy.context.view_layer.objects.active = placed[0]
++        bpy.ops.object.join()
++        body = bpy.context.active_object; body.name = body.data.name = name
++        door = bpy.data.objects.new('Door', None)  # in front of the door, at floor level
++        door.location = (0, -d / 2 - (1.8 if veranda else 0.9), base)
++        bpy.context.scene.collection.objects.link(door)
++        lib.preview(os.path.join(PREVIEW, f'gen_{name}.png'), res=(360, 360), elev=20)
++        for o in [o for o in bpy.data.objects if o.type in ('CAMERA', 'LIGHT')]: bpy.data.objects.remove(o)
++        lib.export(os.path.join(OUT, f'{name}.glb'), animations=False)
++        print(f'GEN {name} {len(placed)} parts {w:.0f}x{d:.0f} m')
++    print('DONE generate_buildings')
++
++
++if __name__ == '__main__':
++    if bpy is None: cli()
++    else: blender_main()

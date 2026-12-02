@@ -1,0 +1,88 @@
+{
+  "_about": "Fisherwoman Aki, chapter 8 (data/chapters.ts c8, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "aki",
+  "speaker": "Fisherwoman Aki",
+  "portrait": "fisher",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "dusk" }, "goto": "dusk" },
+    { "if": { "at": "light" }, "goto": "light_wait" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c8" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Nets don't mend themselves. Come back when you've something to say, and I'll listen while I work."]
+    },
+    "meet": {
+      "lines": [
+        "(She is mending a net across her knees, and doesn't stop.)",
+        "Every year, on the same night, a woman in grey comes down to the shore below the town at dusk and lights a lantern. One lantern. She stands with it until it's full dark, then she goes.",
+        "I've watched her do it for twenty years. Never asked why. You don't, on this coast. Everyone here has someone in the water.",
+        "This year she didn't come. The lantern's on its post down there, cold. And the thing out past the reef, the Moray, has been circling closer every night since."
+      ],
+      "choices": [
+        { "id": "aki_who", "text": "Who is she?", "goto": "who" },
+        { "id": "aki_light", "text": "Then I'll light it for her.", "goto": "light" }
+      ]
+    },
+    "who": {
+      "lines": [
+        "Never asked her name. Grey hair, grey clothes, and a sword she never needed to touch to make you step aside. Walks like a teacher.",
+        { "if": { "flag": "heard_grey" }, "text": "(You think you know who she is.)" }
+      ],
+      "goto": "light"
+    },
+    "light": {
+      "lines": [
+        "Then do it properly. At dusk, when she always came: from the fourth hour after noon until the tenth. Not before.",
+        "The post is on the shore below the town, out toward the reef. You can't miss it. Nobody else puts a lantern there."
+      ],
+      "effect": "advance"
+    },
+    "dusk": {
+      "lines": ["Dusk, {name}, from four in the afternoon until ten. The lantern post is on the shore out toward the reef."]
+    },
+    "light_wait": {
+      "lines": [
+        "There was a man down on the shore with you. Black robes. Then there wasn't. I didn't see him go.",
+        "Light it, {name}. The dusk won't wait, and neither will that thing out past the reef."
+      ]
+    },
+    "warden": {
+      "lines": [
+        "I watched from the boat. The lantern, and the light on the water after. The Moray went still for the first time in twenty years.",
+        "Go on, then. Out past the reef. Mind the deep water."
+      ]
+    },
+    "return": {
+      "lines": [
+        "(You tell her what the soul said: Hayame came to the coast every year to light a lantern for them. She knew. Every year she knew, and every year she hoped you would come.)",
+        "Hoped who would come?",
+        "(She puts the net down.)",
+        "Then she was waiting for you, all this time. Her and her lantern. Twenty years of waiting for someone to come and do what she couldn't."
+      ],
+      "goto": "gift"
+    },
+    "return_news": {
+      "lines": [
+        "The reef's quiet. Whatever was out there is gone, and the water's clear to the bottom.",
+        "(You tell her what the soul said: Hayame came to the coast every year to light a lantern for them. She knew. Every year she knew, and every year she hoped you would come.)",
+        "Hoped who would come?",
+        "(She puts the net down.)",
+        "Then she was waiting for you, all this time."
+      ],
+      "goto": "gift"
+    },
+    "gift": {
+      "lines": ["Here. Tide-glass. It washes up after a storm, smooth as an egg. My mother said it holds the light of the drowned. I think it's just glass. Keep it anyway."],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["(Aki is mending the same net.) If she doesn't come next year, I'll light it myself. Somebody should."]
+    }
+  }
+}

@@ -1,0 +1,425 @@
+diff --git a/public/assets/manifest.json b/public/assets/manifest.json
+index 82fdada..dd17095 100644
+--- a/public/assets/manifest.json
++++ b/public/assets/manifest.json
+@@ -127,5 +127,11 @@
+     "house_wide": "assets/buildings/gen/house_wide.glb",
+     "two": "assets/buildings/gen/two.glb",
+     "kura": "assets/buildings/gen/kura.glb"
++  },
++  "interiors": {
++    "house": "assets/interiors/interior_house.glb",
++    "house_wide": "assets/interiors/interior_house_wide.glb",
++    "two": "assets/interiors/interior_two.glb",
++    "kura": "assets/interiors/interior_kura.glb"
+   }
+ }
+diff --git a/src/main.ts b/src/main.ts
+index f27a231..ea9dbb9 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -21,6 +21,7 @@ import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
+ import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js';
+ import { updateCharacterLOD, setCharacterDetail } from './render/CharacterLOD.js';
+ import { MobLOD } from './world/MobLOD.js';
++import { Interiors } from './world/Interiors.js';
+ 
+ declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+ const START = SPAWN!; // data/world.js marks exactly one town as the start
+@@ -146,11 +147,11 @@ const hud = {
+  * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
+  */
+ interface VeilState {
+-  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any; interiors: any;
+   glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
+   region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
+ }
+-const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null, interiors: null,
+   glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+ const timeU = { value: 0 };
+ 
+@@ -222,6 +223,8 @@ async function build() {
+   state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
+   state.player.hp = state.player.maxHp;
+   state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
++  // door triggers + interior rooms of the generated buildings (world/Interiors.ts, roadmap step 8)
++  state.interiors = new Interiors({ post, world: scene, player: state.player, toast: (t: string, c?: string) => hud.toast(t, c) }, state.places.userData.doors ?? []);
+   buildMaps();
+   setLoad('Ready', 1);
+   console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
+@@ -407,7 +410,7 @@ function frame(now: number, manual = false) {
+   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+   const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
+   timeU.value = t;
+-  if (state.started) { state.combat.update(dt); P.update(dt, t); }
++  if (state.started) { state.combat.update(dt); P.update(dt, t); state.interiors.update(dt); }
+   else { // title screen: slow cinematic orbit over the plains toward the Spire
+     const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
+     camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
+@@ -488,5 +491,6 @@ window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | nu
+   hdrEnv, // the baked HDR environment (render/Environment.ts)
+   gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
+   mobLOD, // mob LOD / culling (world/MobLOD.ts); mobLOD.stats counts mobs per level each frame
++  get interiors() { return state.interiors; }, // door triggers / rooms (world/Interiors.ts)
+   /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
+   envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
+diff --git a/src/world/Assets.js b/src/world/Assets.js
+index 27e0836..f384ee9 100644
+--- a/src/world/Assets.js
++++ b/src/world/Assets.js
+@@ -164,7 +164,8 @@ export function loadTextureAsync(path, opts = {}) {
+ // All meshes of a GLB scene (one per material) as geometries baked into a shared frame: scaled so the
+ // whole model is `height` tall, base at y=0, centred on x/z. Used for instanced buildings and flora.
+ // `markers` holds the same-frame position of every named non-mesh node (e.g. the "Door" entrance marker that
+-// tools/generate_buildings.py adds, roadmap step 7).
++// tools/generate_buildings.py adds, roadmap step 7), and `frame` the normalisation applied (translate by -centre /
++// -base, then scale by k), so other models authored in the same space (interiors, step 8) can be fitted the same way.
+ export function prefabParts(scene, height) {
+   const meshes = [], nodes = []; scene.updateMatrixWorld(true);
+   scene.traverse(o => { if (o.isMesh) meshes.push(o); else if (o.name && !o.children.length && o !== scene) nodes.push(o); });
+@@ -174,7 +175,8 @@ export function prefabParts(scene, height) {
+   const k = height / Math.max(1e-3, box.max.y - box.min.y), cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+   const parts = geos.map((g, i) => { g.translate(-cx, -box.min.y, -cz).scale(k, k, k); g.computeBoundingSphere(); return { geometry: g, material: meshes[i].material }; });
+   const markers = Object.fromEntries(nodes.map(o => [o.name, new THREE.Vector3().setFromMatrixPosition(o.matrixWorld).sub(new THREE.Vector3(cx, box.min.y, cz)).multiplyScalar(k)]));
+-  return { parts, width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * k, height, markers };
++  const frame = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-cx, -box.min.y, -cz));
++  return { parts, width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * k, height, markers, frame };
+ }
+ // Collapse a GLB scene into one geometry + material (TRELLIS outputs one textured mesh), scaled so
+ // its bounding box has the given height, base at y=0, centred on x/z.
+diff --git a/src/world/Interiors.ts b/src/world/Interiors.ts
+new file mode 100644
+index 0000000..8bdf9ed
+--- /dev/null
++++ b/src/world/Interiors.ts
+@@ -0,0 +1,172 @@
++/**
++ * Building interiors: door triggers and room scenes.
++ * Author: Claude (roadmap step 8).
++ *
++ * Every generated building records its entrance (world/Places.js -> places.userData.doors). An invisible THREE.Box3
++ * trigger sits at each entrance. Walking into one (moving toward the door) switches the renderer's post chain to that
++ * building's room scene. The room is public/assets/interiors/interior_<kind>.glb (tools/generate_buildings.py),
++ * authored in the building's own space and placed with the building's own transform, so the player keeps their
++ * real world position. That means mobs (towns are safe), the minimap and multiplayer all behave as if you stood
++ * inside the building. While inside, the player walks on the room's floor, collides with its walls and the camera
++ * stays under the ceiling. Walking back through the doorway returns to the world. If a room model is missing, a
++ * plain procedural room is used instead.
++ */
++import * as THREE from 'three';
++import { makeColliders } from './Places.js';
++import { asset, loadGLB } from './Assets.js';
++import { hdrEnv } from '../render/Environment.js';
++
++/** An entrance as recorded by Places.js. `model` maps the building's authored space to the world. */
++export interface Door { id: string; kind: string; town: string; x: number; y: number; z: number; ry: number; model: THREE.Matrix4 }
++
++/** What Interiors needs from main.ts. */
++export interface InteriorHost {
++  post: { scene: THREE.Scene };
++  world: THREE.Scene;
++  player: any; // player/Player.js: pos, vel, speed, model, land, colliders, camYaw, camDist, camera, dead
++  toast(text: string, color?: string): void;
++}
++
++interface Room {
++  door: Door; scene: THREE.Scene; floorY: number; ceilY: number;
++  spawn: THREE.Vector3; exitBox: THREE.Box3; colliders: ReturnType<typeof makeColliders>;
++}
++
++const WALL = 0.5; // collider thickness (authored units)
++const NAMES: Record<string, string> = { house: 'house', house_wide: 'house', two: 'town house', kura: 'storehouse' };
++
++export class Interiors {
++  /** The room the player is in, or null outside. */
++  room: Room | null = null;
++  private triggers: { door: Door; box: THREE.Box3; inward: THREE.Vector3 }[];
++  private cooldown = 0;
++  private busy = false;
++  private saved: { land: any; colliders: any; camDist: number } | null = null;
++  private models = new Map<string, Promise<THREE.Object3D | null>>();
++  private host: InteriorHost;
++
++  /**
++   * @param host renderer / player / HUD hooks from main.ts
++   * @param doors entrances from places.userData.doors
++   */
++  constructor(host: InteriorHost, doors: Door[]) {
++    this.host = host;
++    this.triggers = doors.map(door => {
++      const inward = new THREE.Vector3(-Math.sin(door.ry), 0, -Math.cos(door.ry)); // buildings face their local +Z
++      const c = new THREE.Vector3(door.x, door.y, door.z).addScaledVector(inward, 0.6);
++      return { door, inward, box: new THREE.Box3().setFromCenterAndSize(c, new THREE.Vector3(2.4, 3, 2.4)) };
++    });
++  }
++
++  /** Number of door triggers (for play-tests). */
++  get count() { return this.triggers.length; }
++
++  /** Check the door / exit triggers and keep the camera inside the room. Call after the player has moved. */
++  update(dt: number) {
++    const P = this.host.player;
++    this.cooldown = Math.max(0, this.cooldown - dt);
++    if (this.busy || P.dead) return;
++    if (this.room) {
++      const cam = P.camera as THREE.Camera;
++      if (cam.position.y > this.room.ceilY - 0.25) cam.position.y = this.room.ceilY - 0.25; // never look over the ceiling
++      if (this.cooldown <= 0 && this.room.exitBox.containsPoint(P.pos)) this.exit();
++      return;
++    }
++    if (this.cooldown > 0 || P.speed < 0.8) return;
++    for (const t of this.triggers) {
++      if (Math.abs(t.box.min.x - P.pos.x) > 4 || Math.abs(t.box.min.z - P.pos.z) > 4) continue; // cheap reject
++      if (t.box.containsPoint(P.pos) && P.vel.x * t.inward.x + P.vel.z * t.inward.z > 0.5) { void this.enter(t.door); return; }
++    }
++  }
++
++  /** Enter a building: build its room and move the player, camera and renderer into it. */
++  async enter(door: Door) {
++    this.busy = true;
++    try {
++      const model = await this.roomModel(door.kind);
++      const room = this.buildRoom(door, model);
++      const P = this.host.player;
++      this.saved = { land: P.land, colliders: P.colliders, camDist: P.camDist };
++      P.land = { heightAt: () => room.floorY, normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0) };
++      P.colliders = room.colliders;
++      P.pos.copy(room.spawn); P.vel.set(0, 0, 0);
++      P.camDist = 2.8; P.camYaw = door.ry; // camera behind the player, toward the door
++      room.scene.add(P.model);
++      this.host.post.scene = room.scene;
++      this.room = room; this.cooldown = 0.8;
++      this.host.toast(`Inside the ${NAMES[door.kind] ?? door.kind}`, '#e8d8b0');
++    } catch (e) {
++      console.error(`Interiors: could not enter ${door.id} (staying outside)`, e);
++      this.cooldown = 3;
++    } finally { this.busy = false; }
++  }
++
++  /** Leave the room: back to the world scene, just outside the door, facing away from it. */
++  exit() {
++    const room = this.room, P = this.host.player; if (!room || !this.saved) return;
++    P.land = this.saved.land; P.colliders = this.saved.colliders; P.camDist = this.saved.camDist;
++    const d = room.door, out = new THREE.Vector3(Math.sin(d.ry), 0, Math.cos(d.ry));
++    P.pos.set(d.x, d.y, d.z).addScaledVector(out, 0.8); P.pos.y = P.land.heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0);
++    P.camYaw = d.ry + Math.PI; // camera between the player and the building
++    this.host.world.add(P.model);
++    this.host.post.scene = this.host.world;
++    this.room = null; this.saved = null; this.cooldown = 1.5;
++  }
++
++  /** The room model for a building kind (cached); null when the file is missing or failed to load. */
++  private roomModel(kind: string) {
++    if (!this.models.has(kind)) {
++      const path = asset('interiors', kind) as string | null;
++      this.models.set(kind, path ? loadGLB(path, `interior "${kind}"`) : Promise.resolve(null));
++    }
++    return this.models.get(kind)!;
++  }
++
++  /** Place a room (the GLB, or a procedural stand-in) with the building's transform and derive floor, walls, exits. */
++  private buildRoom(door: Door, model: THREE.Object3D | null): Room {
++    const scene = new THREE.Scene(); scene.background = new THREE.Color('#0b0907');
++    const root = model ? model.clone() : fallbackRoom();
++    root.matrixAutoUpdate = false; root.matrix.copy(door.model); scene.add(root);
++    root.updateMatrixWorld(true);
++    const node = (n: string) => root.getObjectByName(n);
++    const R = node('Room'); // position = floor centre, scale = (inner half width, height, inner half depth), authored units
++    const ext = R ? R.scale.clone() : new THREE.Vector3(3, 3.2, 2.5), base = R ? R.position.y : 1;
++    const world = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(door.model);
++    const s = new THREE.Vector3().setFromMatrixScale(door.model).x;
++    const floorY = world(0, base, 0).y, ceilY = world(0, base + ext.y, 0).y;
++    const at = (n: string, fallback: THREE.Vector3) => { const o = node(n); return o ? o.getWorldPosition(new THREE.Vector3()) : fallback; };
++    const spawn = at('Spawn', world(0, base, ext.z - 1.4)), exitP = at('Exit', world(0, base, ext.z - 0.4));
++    spawn.y = exitP.y = floorY;
++    // walls (in the room's local x / z; the front wall at +z has a 1.6-wide doorway, covered by the exit trigger)
++    const col = makeColliders(), xi = ext.x, zi = ext.z, top = floorY + 20;
++    const wall = (lx: number, lz: number, hx: number, hz: number) => { const p = world(lx, base, lz); col.box(p.x, p.z, door.ry, hx * s, hz * s, top); };
++    wall(-(xi + WALL / 2), 0, WALL / 2, zi + WALL); wall(xi + WALL / 2, 0, WALL / 2, zi + WALL);
++    wall(0, -(zi + WALL / 2), xi + WALL, WALL / 2);
++    const seg = (xi + WALL - 0.8) / 2;
++    for (const sx of [-1, 1]) wall(sx * (0.8 + seg), zi + WALL / 2, seg, WALL / 2);
++    wall(0, zi + WALL * 2.5, 1, WALL / 2); // behind the doorway, so the exit trigger is always reached first
++    // light: warm lamps at the Light* markers, a dim fill, and the baked HDR as the environment
++    scene.add(new THREE.HemisphereLight('#f0d8b0', '#302418', 0.55));
++    root.traverse(o => {
++      if (!/^Light\d/.test(o.name)) return;
++      const l = new THREE.PointLight('#ffb060', 7, 9 * s, 1.6); l.position.copy(o.getWorldPosition(new THREE.Vector3())); scene.add(l);
++    });
++    if (hdrEnv.texture) { scene.environment = hdrEnv.texture; scene.environmentIntensity = 0.35; }
++    const exitBox = new THREE.Box3().setFromCenterAndSize(exitP, new THREE.Vector3(1.3, 3, 1.3).multiplyScalar(Math.max(1, s)));
++    return { door, scene, floorY, ceilY, spawn, exitBox, colliders: col };
++  }
++}
++
++/** Stand-in room (authored-space conventions of tools/generate_buildings.py) for a missing interior model. */
++function fallbackRoom(): THREE.Object3D {
++  const g = new THREE.Group(), xi = 3, zi = 2.5, h = 3.2, base = 1;
++  const wallMat = new THREE.MeshStandardMaterial({ color: '#e8e0d0', roughness: 0.9, side: THREE.BackSide });
++  const box = new THREE.Mesh(new THREE.BoxGeometry(xi * 2, h, zi * 2), wallMat); box.position.set(0, base + h / 2, 0); g.add(box);
++  const floor = new THREE.Mesh(new THREE.PlaneGeometry(xi * 2, zi * 2), new THREE.MeshStandardMaterial({ color: '#b8a070', roughness: 0.9 }));
++  floor.rotation.x = -Math.PI / 2; floor.position.y = base + 0.01; g.add(floor);
++  const mark = (name: string, x: number, y: number, z: number, scale?: THREE.Vector3) => {
++    const o = new THREE.Object3D(); o.name = name; o.position.set(x, y, z); if (scale) o.scale.copy(scale); g.add(o);
++  };
++  mark('Room', 0, base, 0, new THREE.Vector3(xi, h, zi)); mark('Spawn', 0, base, zi - 1.4); mark('Exit', 0, base, zi - 0.4); mark('Light0', 0, base + h - 0.4, 0);
++  return g;
++}
+diff --git a/src/world/Places.js b/src/world/Places.js
+index 343fdc9..95124c9 100644
+--- a/src/world/Places.js
++++ b/src/world/Places.js
+@@ -271,7 +271,7 @@ function materials(T) {
+ // Collision shapes for everything solid (houses, walls, towers, pagodas, lanterns, trees, pillars,
+ // the Spire). Boxes are oriented footprints; circles are posts/trunks. Bucketed on a 16 m grid.
+ const CELL = 16;
+-function makeColliders() {
++export function makeColliders() { // (exported for world/Interiors.ts: rooms get their own collider set)
+   const grid = new Map(), key = (i, j) => i * 100003 + j;
+   const put = c => {
+     const r = c.r ?? Math.hypot(c.hx, c.hz);
+@@ -335,7 +335,8 @@ export function buildPlaces(land, glowMats, prefabs = {}) {
+       const pm = pre[kind]; if (!pm) continue;
+       if (pm.markers?.Door) list.forEach(([x, y, z, ry, w]) => { // entrances of generated buildings (door triggers, roadmap step 8)
+         const p = pm.markers.Door.clone().applyMatrix4(m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, ry), sc.setScalar(w / pm.width)));
+-        doors.push({ id: `${name}:${doors.length}`, kind, town: name, x: p.x, y: p.y, z: p.z, ry });
++        const model = m4.clone().multiply(pm.frame); // building's authored (Blender) space -> world; interiors share that space
++        doors.push({ id: `${name}:${doors.length}`, kind, town: name, x: p.x, y: p.y, z: p.z, ry, model });
+       });
+       for (const part of pm.parts) {
+         const im = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+@@ -458,7 +459,7 @@ export function buildPlaces(land, glowMats, prefabs = {}) {
+   group.add(crown); glowMats.push({ mat: crown.material, day: 2, night: 6 });
+   group.userData.crown = crown;
+   group.userData.colliders = col;
+-  group.userData.doors = doors; // [{ id, kind, town, x, y, z, ry }] entrance of every generated building (see flush)
++  group.userData.doors = doors; // [{ id, kind, town, x, y, z, ry, model }] entrance of every generated building (see flush)
+ 
+   const beaconMat = new THREE.MeshStandardMaterial({ color: '#fff0b0', emissive: '#ffb830', emissiveIntensity: 1.5, roughness: 0.2, flatShading: true });
+   glowMats.push({ mat: beaconMat, day: 1.2, night: 4 });
+diff --git a/tools/generate_buildings.py b/tools/generate_buildings.py
+index 404c314..f95091e 100644
+--- a/tools/generate_buildings.py
++++ b/tools/generate_buildings.py
+@@ -6,7 +6,10 @@ following the recipes in tools/building_parts/recipes.json. For each recipe it w
+   public/assets/buildings/gen/<name>.glb   the building (one mesh per material) plus an empty node "Door" at the
+                                            entrance, which the game uses for door triggers
+   assets_src/previews/gen_<name>.png       a quick Workbench render
+-It also adds the building to the "buildings_gen" section of public/assets/manifest.json. src/world/Places.js
++  public/assets/interiors/interior_<name>.glb   its ground-floor room (roadmap step 8), authored in the same space
++                                           as the building, with "Exit" / "Spawn" / "Light*" marker nodes
++It also adds the building to the "buildings_gen" section of public/assets/manifest.json (and the room to
++"interiors"). src/world/Places.js
+ prefers those generated models over the static public/assets/buildings/*.glb and falls back to the static ones
+ if one is missing.
+ 
+@@ -35,6 +38,7 @@ import sys
+ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+ PARTS = os.path.join(ROOT, 'tools', 'building_parts')
+ OUT = os.path.join(ROOT, 'public', 'assets', 'buildings', 'gen')
++OUT_INT = os.path.join(ROOT, 'public', 'assets', 'interiors')
+ MANIFEST = os.path.join(ROOT, 'public', 'assets', 'manifest.json')
+ PREVIEW = os.path.join(ROOT, 'assets_src', 'previews')
+ DEFAULT_BLENDER = r'C:/Users/HP/BlenderPortable/Blender Foundation/Blender 5.2/blender.exe'
+@@ -66,13 +70,14 @@ def update_manifest(names):
+     """Point manifest.json "buildings_gen" at the generated files (keeps the file's key order and LF endings)."""
+     with open(MANIFEST, encoding='utf-8') as f:
+         man = json.load(f)
+-    gen = man.setdefault('buildings_gen', {})
++    gen, rooms = man.setdefault('buildings_gen', {}), man.setdefault('interiors', {})
+     for n in names:
+         gen[n] = f'assets/buildings/gen/{n}.glb'
++        rooms[n] = f'assets/interiors/interior_{n}.glb'
+     with open(MANIFEST, 'w', encoding='utf-8', newline='\n') as f:
+         json.dump(man, f, indent=2)
+         f.write('\n')
+-    print('manifest: buildings_gen =', ', '.join(sorted(gen)))
++    print('manifest: buildings_gen / interiors =', ', '.join(sorted(gen)))
+ 
+ 
+ # ---------------------------------------------------------------- assembly (inside Blender)
+@@ -166,10 +171,82 @@ def blender_main():
+         lib.preview(os.path.join(PREVIEW, f'gen_{name}.png'), res=(360, 360), elev=20)
+         for o in [o for o in bpy.data.objects if o.type in ('CAMERA', 'LIGHT')]: bpy.data.objects.remove(o)
+         lib.export(os.path.join(OUT, f'{name}.glb'), animations=False)
++        interior(lib, name, w, d, base, STORY, walls)
+         print(f'GEN {name} {len(placed)} parts {w:.0f}x{d:.0f} m')
+     print('DONE generate_buildings')
+ 
+ 
++def interior(lib, name, w, d, base, story, walls):
++    """The ground-floor room of a building, in the building's own space (floor at z = base, front wall at y = -d/2)."""
++    if 'build_props' not in sys.modules:  # it reads its output folder from argv at import time: give it the default
++        saved, sys.argv = sys.argv, [sys.argv[0], '--', os.path.join(ROOT, 'public', 'assets')]
++        try: import build_props  # noqa: F401
++        finally: sys.argv = saved
++    from build_props import M
++    from lib import Builder, mat
++    lib.reset(); b = Builder(); m = M()
++    tatami, edge, straw = mat('Tatami', '#c9c08a', 0.9), mat('TatamiEdge', '#2a2a22', 0.8), mat('Straw', '#c8a860', 0.95)
++    kura = walls == 'kura'
++    t = 0.17 if kura else 0.12  # inner face of the outer walls
++    xi, yi, h = w / 2 - t, d / 2 - t, story + (0.6 if kura else 0) - 0.1
++    b.box((2 * xi, 2 * yi, 0.1), (0, 0, base - 0.05), m['woodl'])
++    if not kura:  # tatami mats (0.9 x 1.8) with dark borders
++        nx, ny = int(2 * xi / 1.8), int(2 * yi / 0.9)
++        for i in range(nx):
++            for j in range(ny):
++                x, y = -nx * 0.9 + 0.9 + i * 1.8, -ny * 0.45 + 0.45 + j * 0.9
++                b.box((1.76, 0.86, 0.05), (x, y, base + 0.025), tatami)
++                b.box((1.8, 0.9, 0.04), (x, y, base + 0.015), edge)
++    for sx in (-1, 1):  # inner wall faces, ceiling, beams
++        b.box((0.05, 2 * yi, h), (sx * xi, 0, base + h / 2), m['plaster'])
++    b.box((2 * xi, 0.05, h), (0, yi, base + h / 2), m['plaster'])
++    for sx in (-1, 1):  # front wall either side of the doorway
++        b.box((xi - 0.8, 0.05, h), (sx * (xi + 0.8) / 2, -yi, base + h / 2), m['plaster'])
++    b.box((1.6, 0.05, h - 2.2), (0, -yi, base + 2.2 + (h - 2.2) / 2), m['plaster'])
++    b.box((2 * xi, 2 * yi, 0.08), (0, 0, base + h + 0.04), m['wood'], obj='Ceiling')
++    for i in range(int(2 * xi / 1.5) + 1):
++        b.box((0.14, 2 * yi, 0.16), (-xi + i * 1.5, 0, base + h - 0.06), m['wood'], obj='Ceiling')
++    for y in (-yi + 0.02, yi - 0.02):  # nageshi rail and posts
++        b.box((2 * xi, 0.08, 0.12), (0, y, base + 2.3), m['wood'])
++    for sx in (-1, 1):
++        for sy in (-1, 1): b.box((0.18, 0.18, h), (sx * (xi - 0.09), sy * (yi - 0.09), base + h / 2), m['wood'])
++    for sx in (-1, 1): b.box((0.14, 0.14, 2.2), (sx * 0.85, -yi + 0.05, base + 1.1), m['wood'])  # door frame
++    b.box((1.84, 0.14, 0.14), (0, -yi + 0.05, base + 2.2), m['wood'])
++    if kura:  # storehouse: rice bales, crates and a jar
++        for i, (x, y) in enumerate(((-xi + 0.6, yi - 0.5), (-xi + 1.5, yi - 0.5), (-xi + 1.05, yi - 0.5))):
++            b.cyl(0.35, 0.9, (x, y, base + 0.35 + (0.65 if i == 2 else 0)), straw, rot=(0, 90, 0), verts=12)
++        for x in (xi - 0.6, xi - 1.4): b.box((0.7, 0.7, 0.7), (x, yi - 0.5, base + 0.35), m['wood'], bevel=0.03)
++        b.box((0.6, 0.6, 0.6), (xi - 0.6, yi - 0.5, base + 1.0), m['woodl'], bevel=0.03)
++        b.cyl(0.3, 0.7, (xi - 0.6, -yi + 1.2, base + 0.35), m['stoned'], verts=16)
++        lights = [(0, 0, base + h - 0.3)]
++        b.box((0.25, 0.25, 0.3), lights[0], m['fire'])
++    else:  # living room: low table, cushions, tansu chest, scroll, two andon lamps
++        b.cyl(0.55, 0.05, (0, 0.3, base + 0.33), m['wood'], verts=24)
++        for a in range(4):
++            b.box((0.06, 0.06, 0.3), (0.3 * (1 if a % 2 else -1), 0.3 + 0.3 * (1 if a // 2 else -1), base + 0.15), m['wood'])
++        for x, y in ((0, -0.45), (0, 1.05), (-0.8, 0.3), (0.8, 0.3)): b.box((0.5, 0.5, 0.08), (x, y, base + 0.09), m['noren'], bevel=0.03)
++        b.box((1.3, 0.45, 1.1), (xi - 0.9, yi - 0.25, base + 0.55), m['wood'], bevel=0.02)
++        for k in range(3): b.box((0.18, 0.04, 0.05), (xi - 0.9, yi - 0.5, base + 0.25 + k * 0.33), m['gold'])
++        b.box((0.55, 0.02, 1.2), (-xi + 1.4, yi - 0.05, base + 1.5), m['shoji'])
++        b.box((0.62, 0.03, 0.06), (-xi + 1.4, yi - 0.06, base + 2.12), m['lacquer'])
++        lights = [(-xi + 0.45, -yi + 0.45, base + 0.4), (xi - 0.45, -yi + 0.45, base + 0.4)]
++        for L in lights:
++            b.box((0.3, 0.3, 0.55), L, m['fire'])
++            b.box((0.36, 0.36, 0.05), (L[0], L[1], L[2] + 0.3), m['wood'])
++            b.box((0.36, 0.36, 0.05), (L[0], L[1], base + 0.1), m['wood'])
++    parts = b.join()
++    for nm, loc in [('Exit', (0, -yi + 0.4, base)), ('Spawn', (0, -yi + 1.4, base))] + [(f'Light{i}', L) for i, L in enumerate(lights)]:
++        e = bpy.data.objects.new(nm, None); e.location = loc; bpy.context.scene.collection.objects.link(e)
++    e = bpy.data.objects.new('Room', None); e.location = (0, 0, base); e.scale = (xi, yi, h)  # extent, read by the game
++    bpy.context.scene.collection.objects.link(e)
++    os.makedirs(OUT_INT, exist_ok=True)
++    parts['Ceiling'].hide_render = True  # look into the room from above
++    lib.preview(os.path.join(PREVIEW, f'interior_{name}.png'), res=(360, 360), elev=55, zoom=1.3)
++    parts['Ceiling'].hide_render = False
++    for o in [o for o in bpy.data.objects if o.type in ('CAMERA', 'LIGHT')]: bpy.data.objects.remove(o)
++    lib.export(os.path.join(OUT_INT, f'interior_{name}.glb'), animations=False)
++
++
+ if __name__ == '__main__':
+     if bpy is None: cli()
+     else: blender_main()

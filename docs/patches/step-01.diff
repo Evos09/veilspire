@@ -1,0 +1,396 @@
+diff --git a/eslint.config.js b/eslint.config.js
+new file mode 100644
+index 0000000..2dc2467
+--- /dev/null
++++ b/eslint.config.js
+@@ -0,0 +1,20 @@
++// ESLint flat config for Veilspire (roadmap step 1).
++// TypeScript files get the recommended typescript-eslint rules; the existing JavaScript keeps a lighter rule set
++// while it is converted module by module.
++import js from '@eslint/js';
++import tseslint from 'typescript-eslint';
++import globals from 'globals';
++
++export default tseslint.config(
++  { ignores: ['dist/**', 'node_modules/**', 'public/**', 'assets_src/**', 'tools/**'] },
++  {
++    files: ['src/**/*.{js,ts,tsx}', 'server/**/*.js', '*.js'],
++    languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...globals.browser, ...globals.node } },
++    rules: { ...js.configs.recommended.rules, 'no-unused-vars': 'warn', 'no-empty': ['error', { allowEmptyCatch: true }] },
++  },
++  ...tseslint.configs.recommended.map(c => ({ ...c, files: ['src/**/*.{ts,tsx}'] })),
++  {
++    files: ['src/**/*.{ts,tsx}'],
++    rules: { '@typescript-eslint/no-explicit-any': 'off', '@typescript-eslint/no-unused-expressions': ['error', { allowTernary: true, allowShortCircuit: true }], '@typescript-eslint/no-unused-vars': 'warn', 'no-unused-vars': 'off', 'no-undef': 'off' },
++  },
++);
+diff --git a/index.html b/index.html
+index 8c4e236..bfb2c98 100644
+--- a/index.html
++++ b/index.html
+@@ -228,6 +228,6 @@
+ 
+ <div id="mapOverlay"><canvas id="fullmap" width="1024" height="1024"></canvas><div style="color:rgba(255,255,255,.6);font-size:12px">M to close</div></div>
+ 
+-<script type="module" src="/src/main.js"></script>
++<script type="module" src="/src/main.ts"></script>
+ </body>
+ </html>
+diff --git a/package.json b/package.json
+index e3cd327..800f312 100644
+--- a/package.json
++++ b/package.json
+@@ -4,8 +4,12 @@
+   "version": "0.1.0",
+   "type": "module",
+   "scripts": {
++    "start": "vite --host",
+     "dev": "vite --host",
+     "build": "vite build",
++    "typecheck": "tsc --noEmit",
++    "lint": "eslint .",
++    "check": "npm run typecheck && npm run lint && npm run build",
+     "preview": "vite preview",
+     "server": "node server/server.js"
+   },
+@@ -14,6 +18,12 @@
+     "ws": "^8.21.3"
+   },
+   "devDependencies": {
++    "@eslint/js": "^10.0.1",
++    "@types/three": "^0.186.0",
++    "eslint": "^10.11.0",
++    "globals": "^17.12.0",
++    "typescript": "^6.0.3",
++    "typescript-eslint": "^8.70.1",
+     "vite": "^8.3.1"
+   }
+ }
+diff --git a/src/main.js b/src/main.ts
+similarity index 78%
+rename from src/main.js
+rename to src/main.ts
+index cb7d065..fafe770 100644
+--- a/src/main.js
++++ b/src/main.ts
+@@ -18,16 +18,21 @@ import { Story } from './story/Story.js';
+ import { Net } from './net/Net.js';
+ import { Post } from './render/Post.js';
+ 
+-const $ = id => document.getElementById(id);
+-const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
++declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
++const START = SPAWN!; // data/world.js marks exactly one town as the start
++const mobInfo = (id: string) => (MOBS as Record<string, { name: string; level: number }>)[id];
++
++/** DOM lookup for the fixed HUD elements declared in index.html (they always exist, so the result is non-null). */
++const $ = (id: string): any => document.getElementById(id);
++const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
+ let loadT0 = performance.now(), loadStep = '';
+-const setLoad = (msg, k) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
++const setLoad = (msg: string, k?: number) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
+ const nextFrame = () => new Promise(r => setTimeout(r, 16)); // lets the loading bar paint; not tied to rAF, which pauses in background tabs
+ document.querySelectorAll('.logo').forEach(e => { e.textContent = TITLE.name; });
+-document.querySelector('#title .sub').textContent = TITLE.sub;
++$('title').querySelector('.sub').textContent = TITLE.sub;
+ 
+ // ------------------------------------------------------------------ renderer / scene
+-const canvas = $('view');
++const canvas: HTMLCanvasElement = $('view');
+ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+ renderer.setSize(innerWidth, innerHeight);
+@@ -52,28 +57,30 @@ scene.add(sun, sun.target, hemi);
+ const ocean = makeOcean(); scene.add(ocean);
+ 
+ // ------------------------------------------------------------------ ambient particles (per region)
+-const PARTICLES = {
++/** Ambient particle look for one region (see REGIONS[].particles in data/world.js). */
++interface ParticleCfg { color: string; size: number; fall: number; drift: number; glow?: boolean; wind?: boolean }
++const PARTICLES: Record<string, ParticleCfg> = {
+   pollen: { color: '#fff0b0', size: 0.025, fall: -0.1, drift: 0.8 }, fireflies: { color: '#c8ff6a', size: 0.22, fall: 0, drift: 0.8, glow: true },
+   leaves: { color: '#e8802a', size: 0.25, fall: 1.2, drift: 1.4 }, glints: { color: '#e0f4ff', size: 0.14, fall: -0.05, drift: 0.3, glow: true },
+   embers: { color: '#ff7a2a', size: 0.18, fall: -2.2, drift: 1, glow: true }, snow: { color: '#ffffff', size: 0.2, fall: 2.5, drift: 1 },
+   dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
+   sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
+ };
+-const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
++const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
+   const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+ const PN = 1200, PBOX = 70;
+ const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
+ const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
+ const particles = new THREE.Points(pGeo, pMat); particles.frustumCulled = false; scene.add(particles);
+-let pCfg = null;
+-function setParticles(kind) {
+-  if (pCfg === PARTICLES[kind]) return;
+-  pCfg = PARTICLES[kind] || PARTICLES.pollen;
++let pCfg: ParticleCfg = PARTICLES.pollen, pKind: string | null = null;
++function setParticles(kind: string) {
++  if (pKind === kind) return;
++  pKind = kind; pCfg = PARTICLES[kind] || PARTICLES.pollen;
+   pMat.color.set(pCfg.color); pMat.size = pCfg.size; pMat.blending = pCfg.glow ? THREE.AdditiveBlending : THREE.NormalBlending; pMat.needsUpdate = true;
+ }
+-function updateParticles(t, dt, c) {
+-  const a = pGeo.attributes.position.array, h = PBOX / 2, cc = [c.x, c.y, c.z];
++function updateParticles(t: number, dt: number, c: THREE.Vector3) {
++  const a = pGeo.attributes.position.array as Float32Array, h = PBOX / 2, cc = [c.x, c.y, c.z];
+   for (let i = 0; i < PN; i++) {
+     const k = i * 3;
+     a[k] += Math.sin(t * 0.5 + i) * pCfg.drift * dt + (pCfg.wind ? pCfg.drift * dt : 0);
+@@ -86,24 +93,36 @@ function updateParticles(t, dt, c) {
+ 
+ // ------------------------------------------------------------------ HUD (used by combat + story)
+ let toastTimer = 0, bannerTimer = 0;
++/** Quest objective shown in the HUD (see Story.objective()); p is an optional [x, z] world marker. */
++interface Quest { title: string; text: string; p?: [number, number] | null }
+ const hud = {
+   fxLayer: $('fx'),
+-  toast(text, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
+-  loot(text, color) {
++  toast(text: string, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
++  loot(text: string, color: string) {
+     const d = document.createElement('div'); d.textContent = text; d.style.color = color; $('loot').prepend(d);
+     while ($('loot').children.length > 7) $('loot').lastChild.remove();
+     setTimeout(() => d.classList.add('old'), 3500); setTimeout(() => d.remove(), 5000);
+   },
+-  banner(h, sub) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
+-  boss(b) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
++  banner(h: string, sub: string) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
++  boss(b: { name: string; f: number } | null) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
+   hurt() { const el = $('hurtFlash'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
+-  death(by) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
+-  respawned(town) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
+-  quest(q) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
++  death(by?: string) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
++  respawned(town: string) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
++  quest(q: Quest) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
+ };
+ 
+ // ------------------------------------------------------------------ world build
+-const state = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, glowMats: [], region: null, started: false, hourOverride: null, quest: null };
++/**
++ * Everything the game loop works on. World systems are created in build() and are only read after it has
++ * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
++ */
++interface VeilState {
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
++  glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
++  region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
++}
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
++  glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+ const timeU = { value: 0 };
+ 
+ async function build() {
+@@ -111,11 +130,11 @@ async function build() {
+   if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
+   const [buildingGLB, floraGLB] = await Promise.all([preload('buildings'), preload('flora'), loadRig()]);
+   setLoad('Dreaming the continent…', 0);
+-  state.land = await loadLand(k => setLoad('Dreaming the continent…', k * 0.6));
++  state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6));
+   setLoad('Raising terrain…', 0.62); await nextFrame();
+   state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
+   setLoad('Growing grass…', 0.7); await nextFrame();
+-  state.grass = new Grass(state.land, +store.get('veil.grass', 1)); scene.add(state.grass.group);
++  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
+   setLoad('Planting forests…', 0.75); await nextFrame();
+   state.flora = new Flora(state.land, timeU, floraGLB); scene.add(state.flora.group);
+   setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
+@@ -126,7 +145,7 @@ async function build() {
+   state.player.colliders = state.places.userData.colliders;
+   scene.add(state.player.model);
+   // start in Emberhearth's plaza near Master Hayame
+-  state.player.spawn(SPAWN.p[0] + 4, SPAWN.p[1] - 26);
++  state.player.spawn(START.p[0] + 4, START.p[1] - 26);
+   state.player.camYaw = 0; state.player.facing = state.player.yaw = Math.PI;
+   state.net = new Net(scene);
+   state.inv = new Inventory();
+@@ -146,8 +165,8 @@ const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), keyDir = new
+ const sunCol = new THREE.Color(), keyCol = new THREE.Color(), amb = new THREE.Color(), fogDay = new THREE.Color();
+ const fogNight = new THREE.Color('#1c2c4c'), nightAmb = new THREE.Color(0.22, 0.28, 0.46), moonCol = new THREE.Color('#a8bcff'), white = new THREE.Color('#fff');
+ const DAY_MINUTES = 24; // one in-game day = 24 real minutes
+-const hourNow = worldT => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
+-function applyTime(h, t) {
++const hourNow = (worldT: number): number => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
++function applyTime(h: number, t: number) {
+   const elev = Math.sin(((h - 6) / 24) * Math.PI * 2) * 58;
+   const az = ((h / 24) * 360 - 30 + 360) % 360; // late afternoon sun sits north-west: backlit plains when heading out of town
+   sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
+@@ -181,10 +200,10 @@ function applyTime(h, t) {
+ 
+ // ------------------------------------------------------------------ maps (minimap + full map, M)
+ const MAP = 512;
+-let mapImg = null;
++let mapImg!: HTMLCanvasElement; // built once by buildMaps()
+ function buildMaps() {
+   const L = state.land, c = document.createElement('canvas'); c.width = c.height = MAP;
+-  const g = c.getContext('2d'), img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
++  const g = c.getContext('2d')!, img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
+   for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
+     const wx = (x / MAP - 0.5) * WORLD.size, wz = (y / MAP - 0.5) * WORLD.size, h = L.heightAt(wx, wz), i = (y * MAP + x) * 4;
+     if (h < 0) col.setRGB(0.12, Math.max(0.12, 0.34 + h / 150), Math.max(0.2, 0.44 + h / 150));
+@@ -199,8 +218,8 @@ function buildMaps() {
+   g.putImageData(img, 0, 0);
+   mapImg = c;
+ }
+-const toMap = (v, size) => (v / WORLD.size + 0.5) * size;
+-function drawMarkers(g, size, scale = 1) {
++const toMap = (v: number, size: number) => (v / WORLD.size + 0.5) * size;
++function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+   g.textAlign = 'center';
+   for (const t of TOWNS) {
+     const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
+@@ -212,7 +231,7 @@ function drawMarkers(g, size, scale = 1) {
+     const x = toMap(b.p[0], size), y = toMap(b.p[1], size), done = freed.includes(b.warden);
+     g.strokeStyle = done ? '#8ad8a0' : '#ff4a5a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6 * scale, 0, 7); g.stroke();
+     g.fillStyle = done ? '#8ad8a0' : '#ff4a5a'; g.beginPath(); g.arc(x, y, 2 * scale, 0, 7); g.fill();
+-    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${MOBS[b.warden].name} · Lv ${MOBS[b.warden].level}${done ? ' ✓' : ''}`, x, y + 20); }
++    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${mobInfo(b.warden).name} · Lv ${mobInfo(b.warden).level}${done ? ' ✓' : ''}`, x, y + 20); }
+   }
+   const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
+   g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
+@@ -243,7 +262,7 @@ function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawI
+ 
+ // ------------------------------------------------------------------ HUD
+ let regionTimer = 0;
+-function regionToast(name) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
++function regionToast(name: string) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
+ function compass() {
+   const P = state.player, bearing = (((-P.camYaw * 180) / Math.PI) % 360 + 360) % 360; // 0 = north (-Z), 90 = east
+   $('compassStrip').style.transform = `translateX(${200 - (bearing + 360) * 4}px)`;
+@@ -256,14 +275,14 @@ function compass() {
+   } else { mk.style.display = 'none'; $('questDist').textContent = ''; }
+ }
+ (function buildCompass() {
+-  const strip = $('compassStrip'), names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
++  const strip = $('compassStrip'), names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+   for (let d = 0; d <= 1080; d += 15) {
+     const s = document.createElement('span'), k = d % 360;
+     s.style.left = `${d * 4}px`; s.className = names[k] ? (k % 90 ? 'mid' : 'card') : 'tick'; s.textContent = names[k] || '·';
+     strip.append(s);
+   }
+ })();
+-function addChat(name, text) {
++function addChat(name: string, text: string) {
+   const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: `${name}: ` }), text);
+   $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
+   setTimeout(() => d.classList.add('old'), 12000);
+@@ -283,20 +302,20 @@ addEventListener('keydown', e => {
+ // ------------------------------------------------------------------ loop
+ let last = performance.now(), fpsT = 0, fpsN = 0, hudT = 0, envT = 99;
+ const pmrem = new THREE.PMREMGenerator(renderer);
+-let envRT = null;
++let envRT: THREE.WebGLRenderTarget | null = null;
+ function refreshEnv() {
+   const s = new THREE.Scene(); s.add(sky.clone());
+   const rt = pmrem.fromScene(s, 0, 1, 20000);
+   scene.environment = rt.texture; scene.environmentIntensity = 0.45;
+   envRT?.dispose(); envRT = rt;
+ }
+-function frame(now, manual = false) {
++function frame(now: number, manual = false) {
+   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+   const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
+   timeU.value = t;
+   if (state.started) { state.combat.update(dt); P.update(dt, t); }
+   else { // title screen: slow cinematic orbit over the plains toward the Spire
+-    const a = t * 0.03, cx = SPAWN.p[0], cz = SPAWN.p[1] - 260;
++    const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
+     camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
+     camera.lookAt(SPIRE.p[0], 160, SPIRE.p[1]);
+   }
+@@ -347,21 +366,21 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
+ $('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
+ $('colorInput').value = store.get('veil.color', '#1c1a22');
+ $('grassQ').value = store.get('veil.grass', '1');
+-$('grassQ').addEventListener('change', e => { store.set('veil.grass', e.target.value); location.reload(); });
++$('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
+ $('playBtn').addEventListener('click', () => {
+   if (!state.invUI) return; // still loading
+   const name = $('nameInput').value.trim() || 'Wanderer', color = $('colorInput').value;
+   store.set('veil.name', name); store.set('veil.color', color);
+   setCloak(state.player.model, color); state.invUI.setCloak(color);
+   state.net.onChat = addChat;
+-  state.net.onStatus = s => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
++  state.net.onStatus = (s: string) => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
+   state.net.connect(name, color);
+   $('title').classList.remove('show');
+   state.story.prologue(() => {
+     $('hud').classList.add('show');
+     state.started = true; state.region = null; state.invUI.enabled = true;
+     hud.quest(state.story.objective());
+-    canvas.requestPointerLock?.();
++    (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // the browser may refuse without a user gesture
+   });
+ });
+ 
+@@ -371,4 +390,4 @@ $('title').classList.add('show');
+ refreshEnv();
+ requestAnimationFrame(frame);
+ // debug handle (also used for automated play-testing: tick(n) advances n frames even in a background tab)
+-window.__veil = { state, scene, camera, renderer, post, setHour: h => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); } };
++window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | null) => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); } };
+diff --git a/src/player/Player.js b/src/player/Player.js
+index a7a2ca9..e13cc8f 100644
+--- a/src/player/Player.js
++++ b/src/player/Player.js
+@@ -267,7 +267,7 @@ export class Player {
+     this.yaw = 0; this.facing = 0; this.camYaw = 0; this.camPitch = 0.12; this.camDist = 5.5;
+     this.keys = new Set(); this.onGround = true; this.speed = 0; this.hp = 100; this.maxHp = 100; this.stamina = 100;
+     this.locked = false; this.typing = false; this.uiOpen = false; this.act = null; this.dead = false; this.shake = 0;
+-    dom.addEventListener('click', () => { if (!this.typing && !this.uiOpen) dom.requestPointerLock?.(); });
++    dom.addEventListener('click', () => { if (!this.typing && !this.uiOpen) dom.requestPointerLock?.()?.catch?.(() => {}); });
+     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === dom; });
+     addEventListener('mousemove', e => {
+       if (!this.locked) return;
+diff --git a/src/ui/InventoryUI.js b/src/ui/InventoryUI.js
+index aa68958..37bb837 100644
+--- a/src/ui/InventoryUI.js
++++ b/src/ui/InventoryUI.js
+@@ -94,7 +94,7 @@ export class InventoryUI {
+     this.open = v; this.player.uiOpen = v; this.player.keys.clear();
+     $('inv').classList.toggle('show', v);
+     if (v) { document.exitPointerLock?.(); this.sel = null; this.render(); this.loop(); }
+-    else $('view').requestPointerLock?.();
++    else $('view').requestPointerLock?.()?.catch?.(() => {}); // refused (no user gesture, embedded view): keep playing unlocked
+   }
+ 
+   // ---------------------------------------------------------------- 3D icons
+@@ -153,7 +153,7 @@ export class InventoryUI {
+     const box = $('invInfo'), s = this.inv.slots[this.sel];
+     if (!s) { box.innerHTML = '<p class="hint">Select an item. Double-click or right-click to equip or eat.<br/>Drag the character to turn them.</p>'; return; }
+     const it = ITEMS[s.id], R = RARITY[it.rarity];
+-    let stats = '';
++    let stats;
+     if (it.type === 'weapon') {
+       const c = WEAPON_CLASSES[it.cls], eq = ITEMS[this.inv.equip.weapon], diff = it.dmg - (eq?.dmg || 0);
+       stats = `<div class="st"><span>${c.name}</span><span>Damage <b>${it.dmg}</b> <i class="${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</i></span><span>Reach ${c.reach} m</span><span>Speed ${Math.round(c.speed * 100)}%</span>${c.hands === 2 ? '<span>Two-handed</span>' : ''}</div>`;
+diff --git a/tsconfig.json b/tsconfig.json
+new file mode 100644
+index 0000000..617f421
+--- /dev/null
++++ b/tsconfig.json
+@@ -0,0 +1,21 @@
++{
++  // Veilspire TypeScript config (roadmap step 1). New code is TypeScript; the existing JavaScript modules are
++  // converted gradually and are type-inferred (allowJs) but not type-checked until they become .ts files.
++  "compilerOptions": {
++    "target": "ES2022",
++    "module": "ESNext",
++    "moduleResolution": "bundler",
++    "lib": ["ES2022", "DOM", "DOM.Iterable"],
++    "types": ["vite/client"],
++    "allowJs": true,
++    "checkJs": false,
++    "strict": true,
++    "noEmit": true,
++    "isolatedModules": true,
++    "resolveJsonModule": true,
++    "skipLibCheck": true,
++    "jsx": "preserve",
++    "useDefineForClassFields": true
++  },
++  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.js", "vite.config.js"]
++}

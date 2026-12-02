@@ -1,0 +1,165 @@
+diff --git a/src/main.ts b/src/main.ts
+index 7933232..c40e261 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -73,7 +73,7 @@ function applyGraphics(o: GraphicsOptions, pixelRatio: number) {
+   else sea.material = oceanFull;
+   setCharacterDetail(o.characters);
+   renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
+-  post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao }); post.setSize(innerWidth, innerHeight);
++  post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao, bloomStrength: o.bloomStrength, ssaoRadius: o.ssaoRadius }); post.setSize(innerWidth, innerHeight);
+   sun.castShadow = o.shadows > 0;
+   if (o.shadows > 0 && sun.shadow.mapSize.x !== o.shadows) { sun.shadow.mapSize.set(o.shadows, o.shadows); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+ }
+@@ -93,11 +93,11 @@ const PARTICLES: Record<string, ParticleCfg> = {
+   dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
+   sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
+ };
+-// particle sprite: public/assets/dot.png (256x256, tools/make_textures.py); the canvas-drawn dot stands in if it fails
++// particle sprite: public/assets/particles/dot.png (256x256, tools/make_textures.py); the canvas-drawn dot stands in if it fails
+ const dotFallback = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
+   const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+-const dotTex = loadTexture('assets/dot.png', { repeat: false, fallback: dotFallback });
++const dotTex = loadTexture('assets/particles/dot.png', { repeat: false, fallback: dotFallback });
+ const PN = 1200, PBOX = 70;
+ const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
+ const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
+diff --git a/src/render/Post.ts b/src/render/Post.ts
+index 78eba1a..af443a8 100644
+--- a/src/render/Post.ts
++++ b/src/render/Post.ts
+@@ -113,7 +113,7 @@ const ToneMapShader = {
+ };
+ 
+ /** Runtime-switchable parts of the chain (see GraphicsSettings presets). */
+-export interface PostOptions { msaa: number; bloom: boolean; ssao: boolean }
++export interface PostOptions { msaa: number; bloom: boolean; ssao: boolean; bloomStrength: number; ssaoRadius: number }
+ 
+ export class Post {
+   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
+@@ -121,7 +121,7 @@ export class Post {
+   atmos: ShaderPass; bloom: UnrealBloomPass; tone: ShaderPass; ssao: FullScreenQuad;
+   /** Atmosphere uniforms (fog / sun / grade), driven by main.ts applyTime(). */
+   u: Record<string, THREE.IUniform>;
+-  opts: PostOptions = { msaa: 4, bloom: true, ssao: false };
++  opts: PostOptions = { msaa: 4, bloom: true, ssao: false, bloomStrength: 0.12, ssaoRadius: 0.9 };
+ 
+   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+     this.renderer = renderer; this.scene = scene; this.camera = camera;
+@@ -143,11 +143,12 @@ export class Post {
+     this.u = this.atmos.uniforms;
+   }
+ 
+-  /** Switch MSAA sample count, bloom and SSAO without rebuilding the chain. */
++  /** Switch MSAA sample count, bloom and SSAO (and tune bloom strength / SSAO radius) without rebuilding the chain. */
+   setOptions(o: Partial<PostOptions>) {
+     const n = { ...this.opts, ...o };
+     if (n.msaa !== this.sceneRT.samples) { this.sceneRT.samples = n.msaa; this.sceneRT.dispose(); } // reallocated on next use
+-    this.bloom.enabled = n.bloom;
++    this.bloom.enabled = n.bloom; this.bloom.strength = n.bloomStrength;
++    (this.ssao.material as THREE.ShaderMaterial).uniforms.uRadius.value = n.ssaoRadius;
+     if (n.ssao !== this.opts.ssao) { (this.atmos.material as THREE.ShaderMaterial).defines.USE_AO = n.ssao ? 1 : 0; this.atmos.material.needsUpdate = true; }
+     this.opts = n;
+   }
+diff --git a/src/ui/GraphicsSettings.ts b/src/ui/GraphicsSettings.ts
+index c5beafb..b5b404e 100644
+--- a/src/ui/GraphicsSettings.ts
++++ b/src/ui/GraphicsSettings.ts
+@@ -21,6 +21,9 @@ export interface GraphicsOptions {
+   characters: 'full' | 'reduced';
+   /** Sun shadow-map size, 0 = no shadows. */
+   shadows: 0 | 1024 | 2048 | 4096;
++  /** UnrealBloom strength (0-1) and SSAO sample radius in metres: player fine-tuning, kept across presets. */
++  bloomStrength: number;
++  ssaoRadius: number;
+   /** Lower the render resolution when frames run over the budget, raise it again when there is headroom. */
+   dynamicRes: boolean;
+   targetFps: number;
+@@ -39,6 +42,10 @@ export const PRESETS: Record<PresetName, () => PresetValues> = {
+ };
+ 
+ export const STORAGE_KEY = 'veil.gfx';
++/** Defaults for the fine-tuning sliders (the post chain's original values). */
++const TUNING = { bloomStrength: 0.12, ssaoRadius: 0.9 };
++/** Options that fine-tune rather than define a preset: changing them keeps the preset name. */
++const TUNE_KEYS = new Set(['dynamicRes', 'targetFps', 'bloomStrength', 'ssaoRadius']);
+ 
+ /** GPU name from WEBGL_debug_renderer_info (when the browser exposes it) and whether it looks integrated / weak. */
+ export function detectGPU(renderer: THREE.WebGLRenderer): { name: string; integrated: boolean; weak: boolean } {
+@@ -79,7 +86,7 @@ export class GraphicsSettings {
+     this.apply = apply;
+     this.gpu = detectGPU(renderer);
+     const rec = recommendedPreset(this.gpu);
+-    this.opts = this.load() ?? { preset: rec, ...PRESETS[rec](), dynamicRes: true, targetFps: 45 };
++    this.opts = { ...TUNING, ...(this.load() ?? { preset: rec, ...PRESETS[rec](), dynamicRes: true, targetFps: 45 }) };
+   }
+ 
+   /** Effective renderer pixel ratio: the preset's ceiling times the dynamic-resolution factor. */
+@@ -91,7 +98,8 @@ export class GraphicsSettings {
+       const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return null;
+       const o = JSON.parse(raw) as Partial<GraphicsOptions>;
+       if (o.preset === 'custom') return { ...PRESETS.medium(), dynamicRes: true, targetFps: 45, ...o } as GraphicsOptions;
+-      if (o.preset && PRESETS[o.preset]) return { preset: o.preset, ...PRESETS[o.preset](), dynamicRes: o.dynamicRes ?? true, targetFps: 45 };
++      if (o.preset && PRESETS[o.preset]) return { ...TUNING, preset: o.preset, ...PRESETS[o.preset](), dynamicRes: o.dynamicRes ?? true, targetFps: 45,
++        bloomStrength: o.bloomStrength ?? TUNING.bloomStrength, ssaoRadius: o.ssaoRadius ?? TUNING.ssaoRadius };
+     } catch { /* storage blocked or corrupt: fall back to the recommendation */ }
+     return null;
+   }
+@@ -106,9 +114,9 @@ export class GraphicsSettings {
+     this.scale = 1; this.save(); this.applyNow(); this.syncPanel();
+   }
+ 
+-  /** Change individual options; the preset becomes 'custom' unless only dynamicRes / targetFps changed. */
++  /** Change individual options; the preset becomes 'custom' unless only fine-tuning options (TUNE_KEYS) changed. */
+   set(patch: Partial<Omit<GraphicsOptions, 'preset'>>) {
+-    const custom = Object.keys(patch).some(k => k !== 'dynamicRes' && k !== 'targetFps');
++    const custom = Object.keys(patch).some(k => !TUNE_KEYS.has(k));
+     this.opts = { ...this.opts, ...patch, preset: custom ? 'custom' : this.opts.preset };
+     if (patch.dynamicRes === false) this.scale = 1;
+     this.save(); this.applyNow(); this.syncPanel();
+@@ -145,7 +153,9 @@ export class GraphicsSettings {
+       <label>Water <select data-k="water"><option value="simple">Simple</option><option value="full">Reflective</option></select></label>
+       <label>Character detail <select data-k="characters"><option value="reduced">Reduced</option><option value="full">Full scan</option></select></label>
+       <label><input type="checkbox" data-k="bloom"/> Bloom</label>
++      <label>Bloom intensity <input type="range" data-k="bloomStrength" min="0" max="1" step="0.02"/></label>
+       <label><input type="checkbox" data-k="ssao"/> Ambient occlusion (SSAO)</label>
++      <label>SSAO radius <input type="range" data-k="ssaoRadius" min="0.3" max="2" step="0.05"/></label>
+       <label><input type="checkbox" data-k="dynamicRes"/> Dynamic resolution (target ${this.opts.targetFps} FPS)</label>
+       <p class="gfxInfo"></p><p class="hint">O or Esc to close</p>`;
+     p.addEventListener('change', e => {
+diff --git a/tools/make_textures.py b/tools/make_textures.py
+index 9acf9f8..7a1f31e 100644
+--- a/tools/make_textures.py
++++ b/tools/make_textures.py
+@@ -6,11 +6,11 @@ texture fails to load. It is a 256x256, seamlessly tiling, low-contrast warm-gre
+ 32 px) with soft grout lines and a little fixed-seed grain, so a missing texture reads as plain stone tiles
+ in-game instead of the usual magenta error pattern. The same seed always produces the same file.
+ 
+-Also writes public/assets/dot.png (roadmap step 5), the 256x256 soft round sprite used by the ambient particles in
++Also writes public/assets/particles/dot.png (roadmap step 5), the 256x256 soft round sprite used by the ambient particles in
+ src/main.ts. It is white RGB with the shape entirely in alpha (a bright core plus a smooth falloff to exactly 0 at
+ the edge), so mipmapping never pulls in dark fringes and the material colour tints it freely.
+ 
+-  python tools/make_textures.py            # writes public/assets/placeholder.png and public/assets/dot.png
++  python tools/make_textures.py            # writes public/assets/placeholder.png and public/assets/particles/dot.png
+   python tools/make_textures.py --show     # also opens the result in the default image viewer
+ """
+ import argparse
+@@ -21,7 +21,7 @@ from PIL import Image
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ OUT = ROOT / 'public' / 'assets' / 'placeholder.png'
+-DOT_OUT = ROOT / 'public' / 'assets' / 'dot.png'
++DOT_OUT = ROOT / 'public' / 'assets' / 'particles' / 'dot.png'
+ DOT_SIZE = 256
+ 
+ SIZE, CELL, SEED = 256, 32, 1234
+@@ -69,6 +69,7 @@ def main():
+     im = Image.fromarray(placeholder(), 'RGB')
+     im.save(OUT, optimize=True)
+     print(f'wrote {OUT.relative_to(ROOT)} ({im.width}x{im.height}, {OUT.stat().st_size} bytes)')
++    DOT_OUT.parent.mkdir(parents=True, exist_ok=True)
+     d = Image.fromarray(dot(), 'RGBA')
+     d.save(DOT_OUT, optimize=True)
+     print(f'wrote {DOT_OUT.relative_to(ROOT)} ({d.width}x{d.height}, {DOT_OUT.stat().st_size} bytes)')

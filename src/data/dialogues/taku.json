@@ -1,0 +1,111 @@
+{
+  "_about": "Blacksmith Taku, chapter 5 (data/chapters.ts c5, docs/STORY.md); chapter 10 adds the forging of Oathbreaker. Author: Claude. Format: src/story/DialogueTree.ts.",
+  "id": "taku",
+  "speaker": "Blacksmith Taku",
+  "portrait": "farmer",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "duel" }, "goto": "duel" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c5" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "if": { "at": "forge" }, "goto": "forge" },
+    { "if": { "all": [{ "step": [6, 7] }, { "notFlag": "forged" }] }, "goto": "forge" },
+    { "if": { "flag": "forged" }, "goto": "done_forged" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Forge is cold. Road is closed. Come back when either of those changes."]
+    },
+    "meet": {
+      "lines": [
+        "If you want a blade sharpened, the forge is cold. If you want a blade made, the forge is cold.",
+        "I was Smith-General Kagari Enshō's last apprentice. I'm the only one left who can work the Caldera forge, and I can't reach it.",
+        "The Choir have closed the forge road. Masked men, and one of them isn't like the others. He doesn't shout. He waits on the trail and turns people back.",
+        "The thing in the Caldera was Enshō. Pyrelord, they call it now. He would have hated the name."
+      ],
+      "choices": [
+        { "id": "taku_who", "text": "Who is the one who waits?", "goto": "who" },
+        { "id": "taku_open", "text": "I'll open the road.", "goto": "open" }
+      ]
+    },
+    "who": {
+      "lines": [
+        "Black robes. A white mask with no mouth. Moves like a man who was taught by someone good. The others call him the Cantor.",
+        { "if": { "flag": "met_ren" }, "text": "You've met him? Then you know what I mean." }
+      ],
+      "goto": "open"
+    },
+    "open": {
+      "lines": [
+        "Then take the trail up toward the Caldera. If he's there, he'll be there.",
+        "And {name}. He hasn't killed anyone who turned back. I don't know what he does to people who don't."
+      ],
+      "effect": "advance"
+    },
+    "duel": {
+      "lines": ["He's still on the trail? Then the road's still closed, and the forge is still cold."]
+    },
+    "warden": {
+      "lines": ["The road's open! I heard the bellows wheeze up the mountain for the first time in twenty years. Go to the Caldera, {name}."]
+    },
+    "return": {
+      "lines": [
+        "(You tell him what the soul said: Enshō forged the binding knife. Only its maker can unmake what it cut, or a blade forged from all ten of them.)",
+        "All ten of them.",
+        "(He is quiet for a while, turning a pair of cold tongs over in his hands.)",
+        "Bring me what is left of them. The embers. Every freed soul leaves one; you've seen them glow.",
+        "Bring me all ten and I will forge it. I don't know if I can. But he taught me, and he never taught me to say no to a hard thing."
+      ],
+      "set": { "embers": true },
+      "effect": "close"
+    },
+    "return_news": {
+      "lines": [
+        "You went round him. Or through him. Either way, the road's open.",
+        "(You tell him what the soul said: Enshō forged the binding knife. Only its maker can unmake what it cut, or a blade forged from all ten of them.)",
+        "All ten of them. Then bring me the embers, {name}. Every freed soul leaves one. Bring me all ten and I will forge it, if it can be forged."
+      ],
+      "set": { "embers": true },
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["Keep the embers safe. Nine of the generals, and one more. I'll know what the tenth is when you bring them. I hope."]
+    },
+    "forge": {
+      "lines": [
+        "(The forge in Hinomura is lit. Taku has been waiting; the coals are white.)",
+        "Nine of them. I felt them coming up the road before you came round the corner. Put them there, on the anvil, where I can see them.",
+        "(You set down nine Soul Embers. They glow like coals that will not cool.)",
+        { "if": { "step": 5 }, "text": "Nine. He said ten: a blade forged from all ten of us. The Shogun's isn't ours to take. He isn't free yet." },
+        { "if": { "step": [6, 7] }, "text": "Nine. He said ten: a blade forged from all ten of us. The Shogun's went up into the sky when you freed him. It isn't ours to take." },
+        "(He looks at you for a long moment.)",
+        "The tenth is yours. You've carried every one of these across a marsh or up a mountain. You swore an oath to an old woman in a dojo, and you kept it when she didn't deserve it. That's the tenth ember.",
+        "Hold out your hand. Over the anvil. It won't burn. Probably."
+      ],
+      "goto": "forge_strike"
+    },
+    "forge_strike": {
+      "lines": [
+        "(He works through the night. You hold the tongs when he tells you to and keep quiet when he doesn't. Toward dawn he quenches the blade, and the water does not hiss. It rings, like a struck bell.)",
+        "Oathbreaker. Because it breaks the one she made. And because it breaks mine: I swore to Enshō I'd never make another blade like the binding knife. This is the opposite of that knife. I hope."
+      ],
+      "set": { "forged": true },
+      "effect": "give:oathbreaker:1",
+      "goto": "forge_done"
+    },
+    "forge_done": {
+      "lines": [
+        "It cuts what was bound. Nothing else about it is different, except that it's the best thing I'll ever make.",
+        { "if": { "step": 5 }, "text": "Go up, {name}. The Spire opens at dusk, Hina says. Don't be late." },
+        { "if": { "step": [6, 7] }, "text": "Keep it sharp. There are always wanderers who need one." }
+      ],
+      "effect": "close"
+    },
+    "done_forged": {
+      "lines": ["(Taku is sweeping out the forge.) That blade's the best thing I'll ever make. Don't lean on it, and don't use it to open crates."]
+    }
+  }
+}

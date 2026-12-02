@@ -1,0 +1,234 @@
+diff --git a/index.html b/index.html
+index ee64a78..4b0e337 100644
+--- a/index.html
++++ b/index.html
+@@ -95,6 +95,9 @@
+   #fx { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+   .dmg { position: absolute; left: 0; top: 0; font: 700 20px Georgia, serif; text-shadow: 0 2px 4px #000, 0 0 10px rgba(0,0,0,.6); white-space: nowrap; }
+   .dmg.big { font-size: 30px; }
++  .hitDir { position: absolute; left: 50%; top: 50%; width: 22vmin; height: 5vmin; border-top: 0.9vmin solid rgba(255,50,50,.9); border-radius: 50% 50% 0 0 / 100% 100% 0 0; filter: drop-shadow(0 0 6px rgba(255,0,0,.7)); pointer-events: none; }
++  .hitDir.strong { width: 30vmin; border-top-width: 1.4vmin; border-top-color: rgba(255,120,40,.95); }
++  .parryFlash { position: fixed; inset: 0; background: radial-gradient(rgba(255,255,255,.9), rgba(200,230,255,.3) 60%, transparent); opacity: 0; pointer-events: none; }
+   #hpText { font-size: 11px; color: var(--dim); margin-top: 4px; letter-spacing: .05em; }
+   #lvlRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+   #lvl { font: 600 12px Georgia, serif; color: var(--gold); }
+@@ -214,7 +217,7 @@
+     <select id="gfxQ" title="Graphics preset (O in game for details)"><option value="low">Graphics: Low</option><option value="medium">Graphics: Medium</option><option value="high">Graphics: High</option><option value="ultra">Graphics: Ultra</option><option value="custom" disabled>Graphics: Custom</option></select>
+   </div>
+   <button id="playBtn">ENTER</button>
+-  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · X draw / sheathe · R eat · E inventory · F talk · M map · J journal · O graphics · Enter chat</div>
++  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · C parry · X draw / sheathe · R eat · E inventory · F talk · M map · J journal · O graphics · Enter chat</div>
+ </div>
+ 
+ <div id="hud" class="fade">
+diff --git a/src/main.ts b/src/main.ts
+index fb456bd..ff2833c 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -221,7 +221,7 @@ async function build() {
+   state.net = new Net(scene);
+   state.inv = new Inventory();
+   state.story = new Story({ scene, land: state.land, player: state.player, inv: state.inv, hud, getName: () => store.get('veil.name', 'Wanderer') });
+-  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
++  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story, post });
+   state.player.hp = state.player.maxHp;
+   state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
+   // door triggers + interior rooms of the generated buildings (world/Interiors.ts, roadmap step 8)
+diff --git a/src/player/Combat.js b/src/player/Combat.js
+index 5b4a064..f107184 100644
+--- a/src/player/Combat.js
++++ b/src/player/Combat.js
+@@ -2,6 +2,7 @@ import * as THREE from 'three';
+ import { ITEMS, WARDEN_BLADE, RANDOM_GEAR, slug } from '../data/items.js';
+ import { TOWNS } from '../data/world.js';
+ import { MOVES, classOf } from './Weapons.js';
++import { HitDirections, ParryFlash } from './CombatFx.js';
+ 
+ // Sword combat: light combo (LMB), heavy/special (RMB), dodge roll (Q), draw/sheathe (X), eat (R).
+ // Hits are checked against mobs inside the weapon's reach + swing arc during each move's strike window.
+@@ -104,6 +105,7 @@ class Sparks {
+ // CHARGE_TIME; the dash costs DASH_MIN..DASH_MAX stamina with the charge (never more than you have), and a full
+ // charge hits twice as hard and lunges 50% further. It is the only attack that costs stamina.
+ const HOLD_DASH = 0.25, CHARGE_TIME = 1.2, DASH_MIN = 15, DASH_MAX = 45;
++const PARRY_DUR = 0.5, PARRY_WINDOW = 0.22, PARRY_ARC = 1.3; // stance length, perfect window (s), front arc (rad either side)
+ const dashCost = lvl => Math.round(DASH_MIN + (DASH_MAX - DASH_MIN) * lvl);
+ 
+ // glowing aura on the blade + a charge bar while a dash is being charged
+@@ -135,12 +137,18 @@ class ChargeFx {
+ }
+ 
+ export class Combat {
+-  constructor({ scene, camera, player, inv, mobs, net, hud, story }) {
++  /**
++   * @param {Record<string, any>} opts scene, camera, player, inv, mobs, net, hud, story, and post (render/Post.ts, optional:
++   *   without it the parry flash is skipped)
++   */
++  constructor({ scene, camera, player, inv, mobs, net, hud, story, post = null }) {
+     Object.assign(this, { scene, camera, player, inv, mobs, net, hud, story });
+     this.byId = new Map(mobs.map(m => [m.id, m]));
+     this.sfx = new Sfx(); this.trail = new Trail(scene); this.sparks = new Sparks(scene);
+     this.rings = []; this.numbers = []; this.nearby = []; this.combo = 0; this.comboT = 0; this.queued = null; this.seq = 0;
+     this.lastFight = -99; this.clock = 0; this.scanT = 0; this.regenAcc = 0; this.deadT = 0; this.hitstop = 0;
++    // feedback (roadmap step 11): where hits come from, and a bloom flash on a perfect parry
++    this.hitDirs = new HitDirections(hud.fxLayer); this.parryFx = post ? new ParryFlash(post, hud.fxLayer) : null; this.parryAt = -99;
+     const P = player;
+     this.target = { // what angry mobs chase and hit
+       pos: P.pos,
+@@ -170,6 +178,7 @@ export class Combat {
+       if (e.code === 'KeyQ') this.roll();
+       else if (e.code === 'KeyX') this.setDrawn(!P.gear.drawn);
+       else if (e.code === 'KeyR') this.eatBest();
++      else if (e.code === 'KeyC') this.parry();
+     });
+     net.onMob = (id, hp, by) => {
+       const m = this.byId.get(id); if (!m) return;
+@@ -226,6 +235,16 @@ export class Combat {
+     this.sfx.swing(cls.hands === 2 || kind !== 'light');
+     this.lastFight = this.clock;
+   }
++  // Parry (C): raise the blade for PARRY_DUR s. A strike from the front within the first PARRY_WINDOW s is deflected
++  // (no damage, the attacker staggers, bloom flash); later in the stance it is only blocked (half damage).
++  parry() {
++    const P = this.player;
++    if (P.dead || (P.act && P.act.kind !== 'hurt')) return;
++    if (!P.gear.drawn) this.setDrawn(true);
++    P.facing = P.camForwardYaw; P.yaw = P.facing;
++    P.act = { kind: 'parry', k: 0, t: 0, dur: PARRY_DUR, seq: ++this.seq }; this.parryAt = this.clock;
++    this.sfx.tone(0.08, 600, 900, 0.08, 'triangle');
++  }
+   roll() {
+     const P = this.player; if (P.act?.kind === 'roll' || P.stamina < 15 || !P.onGround) return;
+     const k = P.keys, f = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0), s = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+@@ -285,6 +304,24 @@ export class Combat {
+     const P = this.player;
+     if (P.dead) return;
+     if (P.act?.kind === 'roll' && P.act.k < 0.7) { this.number(_v.copy(P.pos).setY(P.pos.y + 2.2), 'Dodged', '#9ad8ff'); return; }
++    let front = true;
++    if (mob) {
++      let da = Math.atan2(mob.pos.x - P.pos.x, mob.pos.z - P.pos.z) - P.facing; da = Math.atan2(Math.sin(da), Math.cos(da));
++      front = Math.abs(da) < PARRY_ARC;
++    }
++    if (P.act?.kind === 'parry' && front) {
++      if (this.clock - this.parryAt <= PARRY_WINDOW) { // perfect parry
++        _v.copy(P.pos).setY(P.pos.y + 1.4).addScaledVector(_a.set(Math.sin(P.facing), 0, Math.cos(P.facing)), 0.8);
++        this.sparks.burst(_v, '#ffffff', 30, 9); this.number(_v.setY(P.pos.y + 2.4), 'Parry!', '#bfe6ff', true);
++        this.sfx.tone(0.45, 2200, 1400, 0.22, 'triangle'); this.sfx.noise(0.12, 5000, 2500, 0.25, 4);
++        this.hitstop = 0.12; P.shake = Math.max(P.shake, 0.35); P.stamina = Math.min(100, P.stamina + 10);
++        this.parryFx?.trigger(); this.lastFight = this.clock;
++        if (mob) { mob.atkT = 0; mob.cool = mob.boss ? 1.6 : 2.2; mob.flash = 0.3; mob.setFlash('#ffffff', 0.45); } // staggered
++        return;
++      }
++      dmg = Math.round(dmg * 0.5); this.number(_v.copy(P.pos).setY(P.pos.y + 2.6), 'Blocked', '#c8d0d8');
++    }
++    if (mob) this.hitDirs.add(mob.pos, P.pos, P.camYaw, mob.boss);
+     const def = this.inv.stats.def, real = Math.max(1, Math.round(dmg * 100 / (100 + def * 6)));
+     P.hp -= real; P.shake = 0.8; this.sfx.hurt(); this.lastFight = this.clock;
+     this.number(_v.copy(P.pos).setY(P.pos.y + 2.2), real, '#ff5a5a');
+@@ -385,7 +422,7 @@ export class Combat {
+     }
+     if (P.dead && (this.deadT += dt) > 4) this.respawn();
+ 
+-    this.trail.update(dt); this.sparks.update(dt);
++    this.trail.update(dt); this.sparks.update(dt); this.hitDirs.update(dt); this.parryFx?.update(dt);
+     for (let i = this.rings.length - 1; i >= 0; i--) {
+       const r = this.rings[i]; r.t += dt; const k = r.t / 0.5;
+       r.m.scale.setScalar(1 + k * r.r); r.m.material.opacity = 1 - k;
+diff --git a/src/player/CombatFx.ts b/src/player/CombatFx.ts
+new file mode 100644
+index 0000000..4ad57f9
+--- /dev/null
++++ b/src/player/CombatFx.ts
+@@ -0,0 +1,81 @@
++/**
++ * Combat feedback visuals: incoming-hit direction indicators and the parry flash.
++ * Author: Claude (roadmap step 11).
++ *
++ * HitDirections draws a red arc at the edge of the screen pointing toward whatever just hit the player (relative
++ * to where the camera looks), fading out over ~0.9 s; several can show at once. ParryFlash briefly pushes the
++ * post chain's bloom (even on presets with bloom off) and fades a white overlay, which reads as the blade
++ * flashing on a perfect parry. Floating damage numbers stay in player/Combat.js (Combat.number).
++ */
++import type * as THREE from 'three';
++
++interface Indicator { el: HTMLElement; t: number }
++
++export class HitDirections {
++  private layer: HTMLElement;
++  private list: Indicator[] = [];
++  static readonly LIFE = 0.9;
++
++  /** @param layer the HUD's fx layer (full-screen, pointer-events none) */
++  constructor(layer: HTMLElement) { this.layer = layer; }
++
++  /**
++   * Show an indicator for a hit coming from `from`.
++   * @param from attacker world position
++   * @param player player world position
++   * @param camYaw player.camYaw (the camera looks along (-sin, -cos))
++   * @param strong bigger / brighter arc (boss slams)
++   */
++  add(from: THREE.Vector3, player: THREE.Vector3, camYaw: number, strong = false) {
++    const dx = from.x - player.x, dz = from.z - player.z;
++    // clockwise screen angle of the attacker from "straight ahead" (camera right = ahead - 90 deg in atan2(x, z) terms)
++    const ahead = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw)), dir = Math.atan2(dx, dz);
++    const a = -(dir - ahead);
++    const el = document.createElement('div'); el.className = 'hitDir' + (strong ? ' strong' : '');
++    el.style.transform = `translate(-50%, -50%) rotate(${a}rad) translateY(-34vmin)`;
++    this.layer.append(el); this.list.push({ el, t: 0 });
++    while (this.list.length > 6) this.list.shift()!.el.remove();
++  }
++
++  /** Fade and remove indicators. Call every frame. */
++  update(dt: number) {
++    for (let i = this.list.length - 1; i >= 0; i--) {
++      const it = this.list[i]; it.t += dt;
++      it.el.style.opacity = String(Math.max(0, 1 - it.t / HitDirections.LIFE));
++      if (it.t >= HitDirections.LIFE) { it.el.remove(); this.list.splice(i, 1); }
++    }
++  }
++}
++
++/** What the flash needs from the post chain (render/Post.ts). */
++export interface BloomTarget { bloom: { enabled: boolean; strength: number } }
++
++export class ParryFlash {
++  private t = 0; private base = { enabled: false, strength: 0 };
++  private overlay: HTMLElement;
++  private post: BloomTarget;
++  static readonly LIFE = 0.35;
++
++  constructor(post: BloomTarget, layer: HTMLElement) {
++    this.post = post;
++    this.overlay = document.createElement('div'); this.overlay.className = 'parryFlash'; layer.append(this.overlay);
++  }
++
++  /** Start a flash (restarting one already running). */
++  trigger() {
++    if (this.t <= 0) this.base = { enabled: this.post.bloom.enabled, strength: this.post.bloom.strength };
++    this.t = ParryFlash.LIFE;
++  }
++
++  /** Whether a flash is running. */
++  get active() { return this.t > 0; }
++
++  /** Animate the flash and restore the bloom settings afterwards. Call every frame. */
++  update(dt: number) {
++    if (this.t <= 0) return;
++    this.t = Math.max(0, this.t - dt);
++    const k = this.t / ParryFlash.LIFE, b = this.post.bloom;
++    if (this.t > 0) { b.enabled = true; b.strength = this.base.strength + 1.4 * k * k; this.overlay.style.opacity = String(0.55 * k * k); }
++    else { b.enabled = this.base.enabled; b.strength = this.base.strength; this.overlay.style.opacity = '0'; }
++  }
++}
+diff --git a/src/player/Player.js b/src/player/Player.js
+index ece0d4d..f2abf31 100644
+--- a/src/player/Player.js
++++ b/src/player/Player.js
+@@ -87,6 +87,7 @@ function animateRig(model, R, t, speed, airborne, act) {
+     if (!A[name]) name = act.move === 'dash' ? 'Thrust' + (act.hands === 2 ? '2H' : '') : SWING_CLIP[act.move];
+     target[name] = 1; timed[name] = act.k;
+   } else if (act?.kind === 'roll') { target.Roll = 1; timed.Roll = act.k; }
++  else if (act?.kind === 'parry') target[A.Guard ? 'Guard' : 'Idle'] = 1; // blade raised
+   else if (model.userData.charge != null) { // coil deeper into the dash wind-up as the charge builds; tremble near full
+     const c = model.userData.charge, n = classOf(model.userData.gear.weapon).hands === 2 && A.Dash2H ? 'Dash2H' : A.Dash ? 'Dash' : 'Thrust';
+     target[n] = 1; timed[n] = 0.12 + 0.13 * c + (c > 0.8 ? 0.006 * Math.sin(t * 60) : 0);

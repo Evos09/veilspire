@@ -1,0 +1,101 @@
+{
+  "_about": "Innkeeper Sumi, chapter 6 (data/chapters.ts c6, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "sumi",
+  "speaker": "Innkeeper Sumi",
+  "portrait": "merchant",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "all": [{ "at": "climb" }, { "has": "shiraga_lantern" }] }, "goto": "climb" },
+    { "if": { "at": "climb" }, "goto": "climb_lost" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c6" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Rooms are cheap and the fire is warm. If you've come for the lookout, the trail starts above the town. The cold up there takes fingers. Mind yours."]
+    },
+    "meet": {
+      "lines": [
+        "Welcome to the Snowpine. Shut the door behind you, or the snow comes in to warm itself.",
+        "(On a hook by the inn door hangs a paper lantern gone yellow with age. It has not been lit in twenty years.)",
+        "You're looking at the lantern. Everyone does. It was General Shiraga's. He was going to marry my mother the spring after the Binding.",
+        "When he was home he walked up to the lookout above the town every evening and lit it, so she could see it from this window and know he was thinking of her. Then came the Binding, and the snow that never melts, and the thing on the Frost Wall."
+      ],
+      "choices": [
+        { "id": "sumi_like", "text": "What was he like?", "goto": "like" },
+        { "id": "sumi_help", "text": "Is there anything I can do for him?", "goto": "ask" }
+      ]
+    },
+    "like": {
+      "lines": [
+        "Tall. Shy. Terrible at cards. He brought her frozen plums from the high orchards and pretended he'd found them by accident.",
+        "She kept the stones in a jar until the day she died. I still have the jar. I don't know what else to do with it."
+      ],
+      "goto": "ask"
+    },
+    "ask": {
+      "lines": [
+        "Take it up for him. Up the Frostveil trail to the lookout, and light it where he could see it, if there's anything left of him to see.",
+        "The trail is long and the cold is worse than you think. Eat something hot before you go, and keep eating.",
+        "(She lifts the lantern off its hook and puts it in your hands. It weighs almost nothing.)"
+      ],
+      "effect": "give:shiraga_lantern:1",
+      "goto": "ask_go"
+    },
+    "ask_go": {
+      "lines": ["Bring it back down to me after. Whatever happens up there. I'd like to have it back."],
+      "effect": "advance"
+    },
+    "climb": {
+      "lines": ["The trail starts above the town, by the stables. Keep climbing until there's no more up. The lookout is a flat shelf at the top, with Rimeholt and the whole south of Somnia spread out under it. Look down and you can find this window."]
+    },
+    "climb_lost": {
+      "lines": [
+        "(She looks at your empty hands.)",
+        "... It's all right. There were two. My mother bought a pair for the wedding, one for each side of the door. This is the other one.",
+        "Please don't lose this one too."
+      ],
+      "effect": "give:shiraga_lantern:1"
+    },
+    "warden": {
+      "lines": [
+        "I saw it from the window. A light at the lookout, after twenty years. My hands haven't stopped shaking.",
+        "Go on, then. Finish it. The Frost Wall stands up the other trail, on the western shoulder of the peaks."
+      ]
+    },
+    "return": {
+      "lines": [
+        "(You tell her the lantern burned at the lookout, and what the soul said: Hayame did not want to live forever. She wanted Somnia to. She thought a land with guardians who never die would never fade. She was wrong about that.)",
+        "(You give her back Shiraga's lantern. You took it down from the lookout when the ice let go of the Frost Wall.)",
+        "... It's warm. It's still warm.",
+        "I was going to put it back on its hook. No. It goes in the window. He'll see it from wherever he's gone now, and anyone coming down the trail in the snow will know there's a fire here.",
+        "(She hangs the lantern in the window and lights it again.)"
+      ],
+      "effect": "take:shiraga_lantern:2",
+      "goto": "gift"
+    },
+    "return_news": {
+      "lines": [
+        "The Frost Wall's gone quiet. The snow stopped up there this morning, for the first time I can remember.",
+        "(You tell her what the soul said: Hayame did not want to live forever. She wanted Somnia to. She thought a land with guardians who never die would never fade. She was wrong about that.)",
+        "So he never saw the lantern. Then it goes in the window. He'll see it from wherever he's gone now.",
+        "(She hangs Shiraga's lantern in the window and lights it.)"
+      ],
+      "effect": "take:shiraga_lantern:2",
+      "goto": "gift"
+    },
+    "gift": {
+      "lines": [
+        "Take this. My mother wove it for his wedding coat, out of frost-thread, the white silk the high spiders spin. She never finished the coat.",
+        "It turns a blade better than silk has any right to. He'd want it on someone who climbs."
+      ],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["(Shiraga's lantern burns in the inn window.) Come in out of the cold, {name}. There's always a room."]
+    }
+  }
+}

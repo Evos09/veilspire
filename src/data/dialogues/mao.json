@@ -1,0 +1,96 @@
+{
+  "_about": "Tea-seller Mao, chapter 7 (data/chapters.ts c7, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "mao",
+  "speaker": "Tea-seller Mao",
+  "portrait": "farmer",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "camp" }, "goto": "camp" },
+    { "if": { "at": "seal" }, "goto": "seal" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c7" }, { "flag": "camp:c7_camp" }] }, "goto": "return_camp" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c7" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Tea? Real tea, from the hill gardens. Not the other kind. Never the other kind."]
+    },
+    "meet": {
+      "lines": [
+        "You're not from Sahl. Good. Then you haven't started drinking it yet.",
+        "(She nods toward the far end of the market.) Every evening a masked ronin sets up a stall there and pours cups of pale tea for a line of quiet people.",
+        "Forgetting tea. The Hollow Choir sell it for a copper a cup. Drink it and you stop grieving. Drink enough and you stop remembering what you were grieving for. Then your children's names. Then your own.",
+        "I was Governor Rashan's clerk, before. I wrote his letters for eleven years. He used to say that a road is only as safe as the last honest man who walked it."
+      ],
+      "choices": [
+        { "id": "mao_where", "text": "Where do they brew it?", "goto": "where" },
+        { "id": "mao_rashan", "text": "What happened to the governor?", "goto": "governor" }
+      ]
+    },
+    "governor": {
+      "lines": [
+        "What happened to all of them. The Binding. He's the beast in the dunes now, the one they call the Sultan, as if he'd ever have let anyone call him that.",
+        "The Choir took his seal when they came. They stamp it on their tea bundles so people will trust them. That's the part I can't swallow. His name, selling forgetting."
+      ],
+      "goto": "where"
+    },
+    "where": {
+      "lines": [
+        "They brew it in a camp out in the dunes, toward the Sultan's ground, and carry it in at night.",
+        "Break the camp. And bring back Governor Rashan's seal: a square of red stone with a crescent cut into it. They'll have it there. They need it."
+      ],
+      "effect": "advance"
+    },
+    "camp": {
+      "lines": ["The camp's out in the dunes, toward the Sultan's ground. Mind the masked ones. They fight better than they pour."]
+    },
+    "seal": {
+      "lines": ["The camp's broken? Then the seal is there somewhere among their things. A lacquered box, if I know them. They like a good box."]
+    },
+    "warden": {
+      "lines": [
+        "(She turns the seal over in her fingers for a long time.)",
+        "His seal. I'd know it in the dark. Keep it for now. Go to him, {name}, and let him rest."
+      ]
+    },
+    "return": {
+      "lines": [
+        "(You tell her what the soul said: the masked ronin of the Hollow Choir came to him in the Pale and said forgetting is mercy. Perhaps it is. But it should be chosen, not given.)",
+        "Chosen, not given. That's him. That's exactly him."
+      ],
+      "goto": "pour"
+    },
+    "return_news": {
+      "lines": [
+        "The Sultan's gone from the dunes. I felt the wind change. And the Choir's camp emptied overnight: they ran when he fell, and one of them dropped this in the market on the way out.",
+        "(She puts a small square of red stone in your hand. A crescent is cut into it.)",
+        "(You tell her what the soul said: the masked ronin of the Hollow Choir came to him in the Pale and said forgetting is mercy. Perhaps it is. But it should be chosen, not given.)",
+        "Chosen, not given. That's him. That's exactly him."
+      ],
+      "goto": "pour"
+    },
+    "return_camp": {
+      "lines": [
+        "The Sultan's gone from the dunes. I felt the wind change. And nobody has come to pour the pale tea since you broke their camp.",
+        "(She puts a small square of red stone in your hand. A crescent is cut into it.) A caravan boy found a lacquered box in the sand by their burnt tents and brought me what was in it. He knew whose it was. Everyone in Sahl did.",
+        "(You tell her what the soul said: the masked ronin of the Hollow Choir came to him in the Pale and said forgetting is mercy. Perhaps it is. But it should be chosen, not given.)",
+        "Chosen, not given. That's him. That's exactly him."
+      ],
+      "goto": "pour"
+    },
+    "pour": {
+      "lines": [
+        "(She carries the Choir's last bundle of tea to the edge of the market and pours it into the sand, cup after cup, until there is none left.)",
+        "There. Anyone who wants to forget can come to me, and I'll sit with them while they decide. That's what he'd have done.",
+        "Keep the seal, {name}. He'd want it on the road, not in a drawer."
+      ],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["(Mao pours you a cup of plain hill tea.) Drink. It only makes you remember things. Mostly that you like tea."]
+    }
+  }
+}

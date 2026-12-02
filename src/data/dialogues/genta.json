@@ -1,0 +1,80 @@
+{
+  "_about": "Old Genta, chapter 1 (data/chapters.ts c1, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; entry rules test 'at', the chapter's step (story/Chapters.ts).",
+  "id": "genta",
+  "speaker": "Old Genta",
+  "portrait": "farmer",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "at": "find" }, "goto": "find" },
+    { "if": { "at": "plant" }, "goto": "plant" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c1" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["Hayame's new student, are you? Finish her trial first. She'll send you to me when it's time. She always does."]
+    },
+    "meet": {
+      "lines": [
+        "So Hayame sent you. Sit, if your legs want it. Mine always do.",
+        "That beast in the stone circle west of here. The Aurox. Folk call it a Warden. I call it General Mikuri Sōen.",
+        "I carried a spear in his company for eleven years. Between wars he went home and ploughed his own fields, and he sang while he did it. The same song, every spring. Not well."
+      ],
+      "choices": [
+        { "id": "genta_song", "text": "What was the song?", "goto": "song" },
+        { "id": "genta_help", "text": "How can I help him?", "goto": "banner" }
+      ]
+    },
+    "song": {
+      "lines": [
+        "A plough-song. 'Turn the earth, the earth turns back.' That's the whole of it, over and over. We marched to it.",
+        "(He hums it, low and a little off the note.)",
+        "My wife used to say I'd forget my own name before that song. She was nearly right."
+      ],
+      "goto": "banner"
+    },
+    "banner": {
+      "lines": [
+        "His banner was an ox on green. It came down where they bound him, at the edge of that stone circle, and nobody has dared pick it up since.",
+        "Find it, {name}. Stand it up again at the heart of the circle. If there's anything of him left in there, he'll know it.",
+        "Then do what Hayame sent you to do. And come back and tell me what he says. If he says anything."
+      ],
+      "effect": "advance"
+    },
+    "find": {
+      "lines": ["West, at the edge of the stone circle, by the road. An ox on green. It'll be faded by now. So am I."]
+    },
+    "plant": {
+      "lines": ["You have it. Good. Take it to the heart of the circle and stand it up straight. He hated a crooked banner."]
+    },
+    "warden": {
+      "lines": ["He saw it, didn't he? I knew he would. Then finish it, {name}. Kindly, if you can. He was always kind to us."]
+    },
+    "return": {
+      "lines": [
+        "You're back. You saw him?",
+        "(You tell him how the Aurox lifted its head at the banner, and what the soul said: the Shogun did not hold the knife. A woman in grey did.)",
+        "... He knew the song. Twenty years, and he still knew it.",
+        "(Genta cries, quietly, and does not hide it.)",
+        "A woman in grey. I don't know what that means. I'm not sure I want to.",
+        "Here. This hung on his plough harness. I took it the day they bound him. It belongs with someone who'll keep walking."
+      ],
+      "effect": "close"
+    },
+    "return_news": {
+      "lines": [
+        "The circle's empty. I felt it in my knees this morning, like the weather turning. You freed him already.",
+        "(You tell him what the soul said: the Shogun did not hold the knife. A woman in grey did.)",
+        "A woman in grey. Huh. I'd hoped he'd say something about the fields.",
+        "Thank you, {name}. Take this. It hung on his plough harness. I've kept it twenty years, and it's done its waiting."
+      ],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["(Genta is humming the plough-song.) Turn the earth, the earth turns back. Go well, {name}."]
+    }
+  }
+}

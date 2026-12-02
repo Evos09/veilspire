@@ -1,0 +1,98 @@
+{
+  "_about": "Monk Ekō, chapter 3 (data/chapters.ts c3, docs/STORY.md). Author: Claude. Format: src/story/DialogueTree.ts; 'at' = the chapter's step.",
+  "id": "eko",
+  "speaker": "Monk Ekō",
+  "portrait": "monk",
+  "entry": [
+    { "if": { "at": "early" }, "goto": "early" },
+    { "if": { "at": "meet" }, "goto": "meet" },
+    { "if": { "all": [{ "at": "offer" }, { "has": "chestnut_rice" }] }, "goto": "offer_ready" },
+    { "if": { "at": "offer" }, "goto": "offer" },
+    { "if": { "at": "warden" }, "goto": "warden" },
+    { "if": { "all": [{ "at": "return" }, { "flag": "skip:c3" }] }, "goto": "return_news" },
+    { "if": { "at": "return" }, "goto": "return" },
+    { "goto": "done" }
+  ],
+  "nodes": {
+    "early": {
+      "lines": ["The temple is open to anyone who comes in quietly. You came in loudly, but you may stay."]
+    },
+    "meet": {
+      "lines": [
+        "Welcome to the Amber Temple. I am Ekō. I keep it, more or less. Mostly less.",
+        "You have come about the wyrm in the Amber Wood. It was General Ibuki Kanemori, once. He was a patron of this temple.",
+        "Every autumn he came here, sat by the little shrine in the wood, and ate a bowl of chestnut rice. Always chestnut rice. He said it tasted like the year turning.",
+        "The thorns grew from that shrine, where he last sat. They have been growing for twenty years."
+      ],
+      "choices": [
+        { "id": "eko_knew", "text": "Did you know him?", "goto": "knew" },
+        { "id": "eko_help", "text": "What can I do for him?", "goto": "task" }
+      ]
+    },
+    "knew": {
+      "lines": [
+        "I was a novice. He gave me his bowl once, because I looked hungry. I was hungry.",
+        "I remember the taste of that rice better than I remember his face. That is the Pale, I think. It takes the face first."
+      ],
+      "goto": "task"
+    },
+    "task": {
+      "lines": [
+        "Cook him chestnut rice. Chestnuts fall all over the Amber Wood this time of year. Any cooking pot will do.",
+        "Leave the bowl at his shrine, on the near side of his circle, facing the temple road. Then we will see whether a wyrm remembers what a man liked.",
+        "Here. Rice from the temple stores. Do not tell the abbot."
+      ],
+      "effect": "give:rice:2",
+      "goto": "task_go"
+    },
+    "task_go": {
+      "lines": ["(He presses a small sack of rice into your hands.) Go gently in the wood. The thorns are not his fault."],
+      "effect": "advance"
+    },
+    "offer": {
+      "lines": ["Chestnuts from the wood, rice from the bag, a pot and a little patience. The shrine is by the edge of his circle, facing the temple road."]
+    },
+    "offer_ready": {
+      "lines": ["That smells right. Exactly right. Take it to the shrine, {name}, before I eat it myself."]
+    },
+    "warden": {
+      "lines": ["The thorns drew back. I heard it from here, like a long breath let out. Go to him, {name}."]
+    },
+    "return": {
+      "lines": [
+        "(You tell him how the thorns drew back from the bowl, and what the soul said: Kagetsura begged her to stop. 'Hayame, it is enough. Let them go.' She did not let them go.)",
+        "You heard a name in the thorns. Whose?"
+      ],
+      "choices": [
+        { "id": "eko_tell", "text": "Hayame's. The Shogun begged someone called Hayame to stop.", "set": { "told_eko": true }, "goto": "told" },
+        { "id": "eko_keep", "text": "I would rather keep it, for now.", "set": { "kept_from_eko": true }, "goto": "kept" }
+      ]
+    },
+    "return_news": {
+      "lines": [
+        "The wood is quiet. The thorns are gone. You did not need the rice after all. I will eat it myself, then, in his honour.",
+        "(You tell him what the soul said: Kagetsura begged her to stop. 'Hayame, it is enough. Let them go.' She did not let them go.)",
+        "You heard a name in the thorns. Whose?"
+      ],
+      "choices": [
+        { "id": "eko_tell", "text": "Hayame's. The Shogun begged someone called Hayame to stop.", "set": { "told_eko": true }, "goto": "told" },
+        { "id": "eko_keep", "text": "I would rather keep it, for now.", "set": { "kept_from_eko": true }, "goto": "kept" }
+      ]
+    },
+    "told": {
+      "lines": [
+        "Hayame. Of the Ember Dojo.",
+        "(He is quiet for a long time.)",
+        "Then I will say nothing of it to anyone, and I will pray for her too. That is what a temple is for."
+      ],
+      "effect": "close"
+    },
+    "kept": {
+      "lines": ["Then keep it. Some names are heavy. Carry it carefully, and put it down when you find the right place."],
+      "effect": "close"
+    },
+    "done": {
+      "lines": ["Come back in autumn. We will cook chestnut rice and say his name over it. That is all most of us can do."]
+    }
+  }
+}

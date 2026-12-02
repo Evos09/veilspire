@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Veilspire Gallery</title>
+<style>
+  :root { --ink: #f2ede4; --dim: rgba(242,237,228,.6); --gold: #e8c26a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0c0b0a; color: var(--ink); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { padding: 28px 32px 8px; display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+  h1 { margin: 0; font: 400 34px Georgia, serif; letter-spacing: .3em; }
+  header p { margin: 0; color: var(--dim); }
+  #status { color: var(--gold); }
+  h2 { font: 400 20px Georgia, serif; letter-spacing: .15em; margin: 28px 32px 10px; color: var(--gold); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; padding: 0 32px; }
+  .grid.sky { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .card { background: radial-gradient(circle at 50% 40%, #2a2622, #141210); border: 1px solid rgba(255,255,255,.08); border-radius: 4px; overflow: hidden; cursor: pointer; }
+  .card:hover { border-color: var(--gold); }
+  .card img { width: 100%; display: block; aspect-ratio: 1; }
+  .sky .card img { aspect-ratio: 16 / 9; }
+  .card div { padding: 6px 10px 9px; font-size: 13px; }
+  .card small { display: block; color: var(--dim); font-size: 11px; }
+  #viewer { position: fixed; inset: 0; background: rgba(6,5,4,.94); display: none; align-items: center; justify-content: center; flex-direction: column; z-index: 5; }
+  #viewer.show { display: flex; }
+  #viewer canvas { width: min(80vw, 80vh); height: min(80vw, 80vh); cursor: grab; }
+  #viewer p { color: var(--dim); }
+  #vname { font: 400 24px Georgia, serif; }
+  @media (max-width: 600px) { header, h2 { margin-left: 16px; margin-right: 16px; padding-left: 0; } .grid { padding: 0 16px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+</style>
+</head>
+<body>
+<header><h1>VEILSPIRE</h1><p>Every object in the game, rendered in 3D. Click any card to spin it.</p><span id="status">Rendering…</span></header>
+<main id="main"></main>
+<div id="viewer"><div id="vname"></div><canvas id="vcanvas"></canvas><p>Drag to rotate · scroll to zoom · click outside / Esc to close</p></div>
+<script type="module" src="/src/gallery.js"></script>
+</body>
+</html>

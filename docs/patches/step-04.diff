@@ -1,0 +1,1409 @@
+diff --git a/index.html b/index.html
+index 1babfad..862a3a4 100644
+--- a/index.html
++++ b/index.html
+@@ -31,6 +31,12 @@
+   #title .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
+   #title input[type=text] { width: 220px; padding: 10px 12px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.25); color: var(--ink); font: inherit; border-radius: 3px; }
+   #title input[type=color] { width: 44px; height: 40px; padding: 2px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; }
++  #gfxPanel { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 30; display: none; min-width: 320px; padding: 16px 20px; background: rgba(12,12,18,.88); border: 1px solid rgba(255,255,255,.18); border-radius: 6px; color: var(--ink); font-size: 14px; }
++  #gfxPanel.show { display: block; }
++  #gfxPanel h3 { margin: 0 0 10px; font-weight: 600; letter-spacing: .08em; }
++  #gfxPanel label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 6px 0; }
++  #gfxPanel select { padding: 3px 6px; background: rgba(0,0,0,.45); color: var(--ink); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; font: inherit; }
++  #gfxPanel .gfxInfo, #gfxPanel .hint { opacity: .65; font-size: 12px; margin: 8px 0 0; }
+   #title select { padding: 8px; background: rgba(0,0,0,.45); color: var(--ink); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; font: inherit; }
+   #playBtn { padding: 12px 64px; font: 400 18px Georgia, serif; letter-spacing: .3em; color: var(--ink); background: rgba(0,0,0,.35); border: 1px solid rgba(232,194,106,.7); cursor: pointer; border-radius: 2px; }
+   #playBtn:hover { background: rgba(232,194,106,.2); }
+@@ -188,9 +194,10 @@
+     <input type="text" id="nameInput" maxlength="20" placeholder="Your name" />
+     <input type="color" id="colorInput" title="Cloak colour" />
+     <select id="grassQ" title="Grass quality"><option value="0.5">Grass: Low</option><option value="1">Grass: High</option><option value="1.6">Grass: Ultra</option></select>
++    <select id="gfxQ" title="Graphics preset (O in game for details)"><option value="low">Graphics: Low</option><option value="medium">Graphics: Medium</option><option value="high">Graphics: High</option><option value="ultra">Graphics: Ultra</option><option value="custom" disabled>Graphics: Custom</option></select>
+   </div>
+   <button id="playBtn">ENTER</button>
+-  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · X draw / sheathe · R eat · E inventory · F talk · M map · Enter chat</div>
++  <div class="keys">WASD move · Shift sprint · Space jump · Mouse look · <b>Left click</b> slash combo · <b>Hold left click</b> dash attack (stamina) · <b>Right click</b> heavy / special · Q dodge roll · X draw / sheathe · R eat · E inventory · F talk · M map · O graphics · Enter chat</div>
+ </div>
+ 
+ <div id="hud" class="fade">
+diff --git a/src/main.ts b/src/main.ts
+index 3f822a4..abbb108 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,456 +1,478 @@
+-import * as THREE from 'three';
+-import { Sky } from 'three/addons/objects/Sky.js';
+-import { WORLD, REGIONS, TOWNS, BOSS_SITES, SPAWN } from './data/world.js';
+-import { MOBS } from './data/mobs.js';
+-import { TITLE } from './data/story.js';
+-import { loadLand, Terrain, detailTextures, makeOcean, makeClouds } from './world/Land.js';
+-import { makeNightSky } from './world/NightSky.js';
+-import { Grass } from './world/Grass.js';
+-import { Flora } from './world/Flora.js';
+-import { buildPlaces, SPIRE } from './world/Places.js';
+-import { spawnMobs } from './world/Mobs.js';
+-import { loadManifest, preload, asset, assetFailed, assetFailures, onAssetFailure, loadTexture, loadTextureAsync, loadGLB, loadGLTF } from './world/Assets.js';
+-import { Player, loadRig, setCloak } from './player/Player.js';
+-import { Inventory } from './player/Inventory.js';
+-import { Combat } from './player/Combat.js';
+-import { InventoryUI } from './ui/InventoryUI.js';
+-import { Story } from './story/Story.js';
+-import { Net } from './net/Net.js';
+-import { Post } from './render/Post.js';
+-import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
+-
+-declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
+-const START = SPAWN!; // data/world.js marks exactly one town as the start
+-const mobInfo = (id: string) => (MOBS as Record<string, { name: string; level: number }>)[id];
+-
+-/** DOM lookup for the fixed HUD elements declared in index.html (they always exist, so the result is non-null). */
+-const $ = (id: string): any => document.getElementById(id);
+-const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
+-let loadT0 = performance.now(), loadStep = '';
+-const setLoad = (msg: string, k?: number) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
+-const nextFrame = () => new Promise(r => setTimeout(r, 16)); // lets the loading bar paint; not tied to rAF, which pauses in background tabs
+-document.querySelectorAll('.logo').forEach(e => { e.textContent = TITLE.name; });
+-$('title').querySelector('.sub').textContent = TITLE.sub;
+-
+-// ------------------------------------------------------------------ renderer / scene
+-const canvas: HTMLCanvasElement = $('view');
+-// antialias covers the default framebuffer (the final post blit); the 3D scene itself gets 4x MSAA in Post.sceneRT
+-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+-renderer.setSize(innerWidth, innerHeight);
+-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+-renderer.toneMappingExposure = 0.5;
+-renderer.shadowMap.enabled = true;
+-renderer.shadowMap.type = THREE.PCFShadowMap;
+-
+-const scene = new THREE.Scene();
+-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.3, 16000);
+-const post = new Post(renderer, scene, camera);
+-
+-const sky = new Sky(); sky.scale.setScalar(12000); scene.add(sky);
+-const nightSky = makeNightSky(); scene.add(nightSky);
+-const clouds = makeClouds(); scene.add(clouds);
+-const sun = new THREE.DirectionalLight('#ffe2b0', 3); // the sun by day, the moon by night
+-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 800 });
+-sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.5;
+-const hemi = new THREE.HemisphereLight('#c8d8f0', '#5a4a30', 0.8);
+-scene.add(sun, sun.target, hemi);
+-const ocean = makeOcean(); scene.add(ocean);
+-
+-// ------------------------------------------------------------------ ambient particles (per region)
+-/** Ambient particle look for one region (see REGIONS[].particles in data/world.js). */
+-interface ParticleCfg { color: string; size: number; fall: number; drift: number; glow?: boolean; wind?: boolean }
+-const PARTICLES: Record<string, ParticleCfg> = {
+-  pollen: { color: '#fff0b0', size: 0.025, fall: -0.1, drift: 0.8 }, fireflies: { color: '#c8ff6a', size: 0.22, fall: 0, drift: 0.8, glow: true },
+-  leaves: { color: '#e8802a', size: 0.25, fall: 1.2, drift: 1.4 }, glints: { color: '#e0f4ff', size: 0.14, fall: -0.05, drift: 0.3, glow: true },
+-  embers: { color: '#ff7a2a', size: 0.18, fall: -2.2, drift: 1, glow: true }, snow: { color: '#ffffff', size: 0.2, fall: 2.5, drift: 1 },
+-  dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
+-  sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
+-};
+-const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
+-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+-const PN = 1200, PBOX = 70;
+-const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
+-const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
+-const particles = new THREE.Points(pGeo, pMat); particles.frustumCulled = false; scene.add(particles);
+-let pCfg: ParticleCfg = PARTICLES.pollen, pKind: string | null = null;
+-function setParticles(kind: string) {
+-  if (pKind === kind) return;
+-  pKind = kind; pCfg = PARTICLES[kind] || PARTICLES.pollen;
+-  pMat.color.set(pCfg.color); pMat.size = pCfg.size; pMat.blending = pCfg.glow ? THREE.AdditiveBlending : THREE.NormalBlending; pMat.needsUpdate = true;
+-}
+-function updateParticles(t: number, dt: number, c: THREE.Vector3) {
+-  const a = pGeo.attributes.position.array as Float32Array, h = PBOX / 2, cc = [c.x, c.y, c.z];
+-  for (let i = 0; i < PN; i++) {
+-    const k = i * 3;
+-    a[k] += Math.sin(t * 0.5 + i) * pCfg.drift * dt + (pCfg.wind ? pCfg.drift * dt : 0);
+-    a[k + 1] -= pCfg.fall * dt * (0.6 + (i % 7) / 10);
+-    a[k + 2] += Math.cos(t * 0.4 + i * 1.3) * pCfg.drift * dt;
+-    for (let j = 0; j < 3; j++) { const lim = j === 1 ? h * 0.5 : h, d = a[k + j] - cc[j]; if (d > lim) a[k + j] -= lim * 2; else if (d < -lim) a[k + j] += lim * 2; }
+-  }
+-  pGeo.attributes.position.needsUpdate = true;
+-}
+-
+-// ------------------------------------------------------------------ HUD (used by combat + story)
+-let toastTimer = 0, bannerTimer = 0;
+-/** Quest objective shown in the HUD (see Story.objective()); p is an optional [x, z] world marker. */
+-interface Quest { title: string; text: string; p?: [number, number] | null }
+-const hud = {
+-  fxLayer: $('fx'),
+-  toast(text: string, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
+-  loot(text: string, color: string) {
+-    const d = document.createElement('div'); d.textContent = text; d.style.color = color; $('loot').prepend(d);
+-    while ($('loot').children.length > 7) $('loot').lastChild.remove();
+-    setTimeout(() => d.classList.add('old'), 3500); setTimeout(() => d.remove(), 5000);
+-  },
+-  banner(h: string, sub: string) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
+-  boss(b: { name: string; f: number } | null) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
+-  hurt() { const el = $('hurtFlash'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
+-  death(by?: string) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
+-  respawned(town: string) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
+-  quest(q: Quest) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
+-};
+-
+-// ------------------------------------------------------------------ world build
+-/**
+- * Everything the game loop works on. World systems are created in build() and are only read after it has
+- * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
+- */
+-interface VeilState {
+-  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
+-  glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
+-  region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
+-}
+-const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
+-  glowMats: [], region: null, started: false, hourOverride: null, quest: null };
+-const timeU = { value: 0 };
+-
+-// ------------------------------------------------------------------ asset failure notice (loading + title screens)
+-/** Show / refresh the small non-fatal "some assets failed" notice while loading and on the title (hidden once playing). */
+-function assetNotice() {
+-  const el = $('assetNote'), n = assetFailures.length;
+-  el.classList.toggle('show', n > 0 && !state.started);
+-  if (!n) return;
+-  el.textContent = `Some assets failed to load — using placeholders (${n})`;
+-  el.title = assetFailures.map(f => `${f.kind}: ${f.path}`).join('\n');
+-}
+-onAssetFailure(assetNotice);
+-/** build() failed with nothing left to fall back to (e.g. the terrain bake): say so on the loading screen instead of hanging. */
+-function loadFailed(e: unknown): false {
+-  console.error('Veilspire failed to load', e);
+-  const m = $('loadMsg'); m.textContent = 'The world failed to load — see the browser console (F12), then reload'; m.classList.add('error');
+-  return false;
+-}
+-
+-// Every awaited load below is guarded: a failed asset is logged (console.error, naming it) and replaced by its
+-// procedural version / placeholder, so only a failed terrain bake stops the game (see loadFailed()).
+-async function build() {
+-  // baked HDR sky light (render/Environment.ts), loaded in parallel and never awaited (an optional asset must not hold up
+-  // the world); never rejects (null = failed). It lights the world until the first live-sky capture (refreshEnv), or
+-  // from whenever it arrives if that capture has already failed.
+-  void loadHDREnvironment(renderer, pmrem).then(tex => { if (tex && (!envRT || envMode === 'hdr')) useHDREnv(); });
+-  let manifest: Record<string, any> = {};
+-  try { manifest = await loadManifest(); } // resolves to {} itself on failure; guarded anyway
+-  catch (e) { assetFailed('manifest', 'assets/manifest.json', e, 'continuing without it'); }
+-  if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
+-  // models: one failing category never blocks the others (and each resolves with whatever did load)
+-  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig()]);
+-  const [buildingGLB, floraGLB] = loads.map((r, i) => {
+-    if (r.status === 'fulfilled') return r.value;
+-    assetFailed(['building models', 'flora models', 'character models'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/'][i], r.reason, 'using the procedural versions');
+-    return {};
+-  });
+-  setLoad('Dreaming the continent…', 0);
+-  try { state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6)); }
+-  catch (e) { throw new Error('the terrain bake failed (src/world/Land.js loadLand) and the world cannot exist without it', { cause: e }); }
+-  setLoad('Raising terrain…', 0.62); await nextFrame();
+-  state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
+-  setLoad('Growing grass…', 0.7); await nextFrame();
+-  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
+-  setLoad('Planting forests…', 0.75); await nextFrame();
+-  try { state.flora = new Flora(state.land, timeU, floraGLB); } // a model that loaded but can't be instanced: all-procedural flora
+-  catch (e) { assetFailed('flora models', 'assets/flora/', e, 'rebuilding with procedural flora'); state.flora = new Flora(state.land, timeU, {}); }
+-  scene.add(state.flora.group);
+-  setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
+-  try { state.places = buildPlaces(state.land, state.glowMats, buildingGLB); }
+-  catch (e) { assetFailed('building models', 'assets/buildings/', e, 'rebuilding with procedural buildings'); state.glowMats.length = 0; state.places = buildPlaces(state.land, state.glowMats, {}); }
+-  scene.add(state.places);
+-  setLoad('Waking the creatures…', 0.94); await nextFrame();
+-  state.mobs = spawnMobs(state.land); scene.add(state.mobs.group);
+-  state.player = new Player(state.land, camera, canvas);
+-  state.player.colliders = state.places.userData.colliders;
+-  scene.add(state.player.model);
+-  // start in Emberhearth's plaza near Master Hayame
+-  state.player.spawn(START.p[0] + 4, START.p[1] - 26);
+-  state.player.camYaw = 0; state.player.facing = state.player.yaw = Math.PI;
+-  state.net = new Net(scene);
+-  state.inv = new Inventory();
+-  state.story = new Story({ scene, land: state.land, player: state.player, inv: state.inv, hud, getName: () => store.get('veil.name', 'Wanderer') });
+-  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
+-  state.player.hp = state.player.maxHp;
+-  state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
+-  buildMaps();
+-  setLoad('Ready', 1);
+-  console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
+-}
+-
+-// ------------------------------------------------------------------ time of day (shared via the server clock)
+-// By night the directional light becomes a bright blue moon, the hemisphere light stays up and
+-// exposure rises, so the world reads as "moonlit" rather than black.
+-const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), keyDir = new THREE.Vector3();
+-const sunCol = new THREE.Color(), keyCol = new THREE.Color(), amb = new THREE.Color(), fogDay = new THREE.Color();
+-const fogNight = new THREE.Color('#1c2c4c'), nightAmb = new THREE.Color(0.22, 0.28, 0.46), moonCol = new THREE.Color('#a8bcff'), white = new THREE.Color('#fff');
+-const DAY_MINUTES = 24; // one in-game day = 24 real minutes
+-const hourNow = (worldT: number): number => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
+-function applyTime(h: number, t: number) {
+-  const elev = Math.sin(((h - 6) / 24) * Math.PI * 2) * 58;
+-  const az = ((h / 24) * 360 - 30 + 360) % 360; // late afternoon sun sits north-west: backlit plains when heading out of town
+-  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
+-  moonDir.set(-sunDir.x, Math.abs(sunDir.y) * 0.7 + 0.45, -sunDir.z).normalize();
+-  const u = sky.material.uniforms;
+-  u.sunPosition.value.copy(sunDir); u.turbidity.value = 4; u.rayleigh.value = 1.3; u.mieCoefficient.value = 0.0025; u.mieDirectionalG.value = 0.76;
+-  const day = THREE.MathUtils.smoothstep(elev, -5, 10), night = 1 - day, golden = 1 - THREE.MathUtils.smoothstep(elev, 4, 35);
+-  sunCol.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).multiplyScalar(day * 3.4);
+-  // key light: sun by day, moon by night
+-  const moonUp = night > 0.5;
+-  keyDir.copy(moonUp ? moonDir : sunDir);
+-  sun.color.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).lerp(moonCol, night);
+-  sun.intensity = moonUp ? 1.35 * night : 3.4 * day;
+-  keyCol.copy(sunCol).add(moonCol.clone().multiplyScalar(0.45 * night));
+-  amb.setRGB(0.55, 0.62, 0.78).multiplyScalar(0.25 + 0.75 * day).lerp(nightAmb, night);
+-  hemi.intensity = 0.3 + 0.8 * day + 0.9 * night; hemi.color.copy(amb).multiplyScalar(1.4); hemi.groundColor.set('#5a4a30').lerp(new THREE.Color('#262a3a'), night);
+-  fogDay.setRGB(0.8, 0.7 - golden * 0.06, 0.54 - golden * 0.12).multiplyScalar(0.85);
+-  post.u.uFogCol.value.copy(fogDay).lerp(fogNight, night);
+-  post.u.uSunCol.value.copy(sunCol).multiplyScalar(0.35).add(moonCol.clone().multiplyScalar(0.08 * night));
+-  post.u.uSunDir.value.copy(keyDir);
+-  renderer.toneMappingExposure = 0.6 * day + 0.9 * night;
+-  post.u.uGrade.value.y = 1.12 - 0.42 * night; // moonlight reads desaturated / blue
+-  const nu = nightSky.material.uniforms; nu.uNight.value = THREE.MathUtils.smoothstep(night, 0.15, 0.9); nu.uMoonDir.value.copy(moonDir); nu.uTime.value = t;
+-  const cu = clouds.material.uniforms;
+-  cu.uSunDir.value.copy(keyDir); cu.uSunCol.value.copy(keyCol).multiplyScalar(0.3 + 0.1 * golden); cu.uAmb.value.copy(amb).multiplyScalar(1.1).lerp(white, 0.2 * day);
+-  if (envMode === 'hdr') // static env (live capture off): dim it with the sun like the capture would (~ sin(elev) + 0.1, 1 at ~17:00)
+-    scene.environmentIntensity = (scene.environment === hdrEnv.texture ? hdrEnv.intensity : SKY_ENV_INTENSITY) * day * (Math.max(0, Math.sin(THREE.MathUtils.degToRad(elev))) + 0.1) / 0.38;
+-  for (const g of state.glowMats) g.mat.emissiveIntensity = THREE.MathUtils.lerp(g.night, g.day, day);
+-  for (const b of state.places.userData.beacons) b.light.intensity = 600 * night;
+-  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+-  $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+-}
+-
+-// ------------------------------------------------------------------ maps (minimap + full map, M)
+-const MAP = 512;
+-let mapImg!: HTMLCanvasElement; // built once by buildMaps()
+-function buildMaps() {
+-  const L = state.land, c = document.createElement('canvas'); c.width = c.height = MAP;
+-  const g = c.getContext('2d')!, img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
+-  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
+-    const wx = (x / MAP - 0.5) * WORLD.size, wz = (y / MAP - 0.5) * WORLD.size, h = L.heightAt(wx, wz), i = (y * MAP + x) * 4;
+-    if (h < 0) col.setRGB(0.12, Math.max(0.12, 0.34 + h / 150), Math.max(0.2, 0.44 + h / 150));
+-    else {
+-      L.groundAt(wx, wz, col).convertLinearToSRGB();
+-      const d = L.grassAt(wx, wz), reg = L.regionAt(wx, wz);
+-      if (d > 0.3 && reg) col.lerp(tip.setStyle(reg.grass.tip), d * 0.4);
+-    }
+-    col.offsetHSL(0, 0, -(L.heightAt(wx - 8, wz - 8) - h) * 0.02); // hill shading
+-    img.data[i] = col.r * 255; img.data[i + 1] = col.g * 255; img.data[i + 2] = col.b * 255; img.data[i + 3] = 255;
+-  }
+-  g.putImageData(img, 0, 0);
+-  mapImg = c;
+-}
+-const toMap = (v: number, size: number) => (v / WORLD.size + 0.5) * size;
+-function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
+-  g.textAlign = 'center';
+-  for (const t of TOWNS) {
+-    const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
+-    g.fillStyle = '#ffcf6a'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill();
+-    if (scale > 1) { g.font = '600 13px Segoe UI'; g.fillStyle = '#fff'; g.fillText(t.name, x, y - 10); }
+-  }
+-  const freed = state.inv.story.freed;
+-  for (const b of BOSS_SITES) {
+-    const x = toMap(b.p[0], size), y = toMap(b.p[1], size), done = freed.includes(b.warden);
+-    g.strokeStyle = done ? '#8ad8a0' : '#ff4a5a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6 * scale, 0, 7); g.stroke();
+-    g.fillStyle = done ? '#8ad8a0' : '#ff4a5a'; g.beginPath(); g.arc(x, y, 2 * scale, 0, 7); g.fill();
+-    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${mobInfo(b.warden).name} · Lv ${mobInfo(b.warden).level}${done ? ' ✓' : ''}`, x, y + 20); }
+-  }
+-  const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
+-  g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
+-  if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
+-  if (state.quest?.p) { // objective marker
+-    const qx = toMap(state.quest.p[0], size), qy = toMap(state.quest.p[1], size);
+-    g.strokeStyle = '#ffd24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(qx, qy - 9 * scale); g.lineTo(qx + 7 * scale, qy); g.lineTo(qx, qy + 9 * scale); g.lineTo(qx - 7 * scale, qy); g.closePath(); g.stroke();
+-  }
+-  for (const r of state.net.remotes.values()) { g.fillStyle = '#6affff'; g.beginPath(); g.arc(toMap(r.model.position.x, size), toMap(r.model.position.z, size), 3.5 * scale, 0, 7); g.fill(); }
+-  const p = state.player, px = toMap(p.pos.x, size), py = toMap(p.pos.z, size), a = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
+-  g.fillStyle = '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
+-  g.moveTo(px + Math.cos(a) * 8 * scale, py + Math.sin(a) * 8 * scale);
+-  g.lineTo(px + Math.cos(a + 2.5) * 5 * scale, py + Math.sin(a + 2.5) * 5 * scale);
+-  g.lineTo(px + Math.cos(a - 2.5) * 5 * scale, py + Math.sin(a - 2.5) * 5 * scale);
+-  g.closePath(); g.fill(); g.stroke();
+-}
+-function drawMinimap() {
+-  const c = $('minimap'), g = c.getContext('2d'), s = c.width, p = state.player.pos, big = s * 6; // ~680 m across
+-  g.clearRect(0, 0, s, s); g.save(); g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.clip();
+-  g.translate(s / 2 - toMap(p.x, big), s / 2 - toMap(p.z, big));
+-  g.drawImage(mapImg, 0, 0, big, big);
+-  drawMarkers(g, big);
+-  g.restore();
+-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.stroke();
+-  g.fillStyle = '#fff'; g.font = '700 12px Segoe UI'; g.textAlign = 'center'; g.fillText('N', s / 2, 14);
+-}
+-function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.6); }
+-
+-// ------------------------------------------------------------------ HUD
+-let regionTimer = 0;
+-function regionToast(name: string) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
+-function compass() {
+-  const P = state.player, bearing = (((-P.camYaw * 180) / Math.PI) % 360 + 360) % 360; // 0 = north (-Z), 90 = east
+-  $('compassStrip').style.transform = `translateX(${200 - (bearing + 360) * 4}px)`;
+-  const q = state.quest, mk = $('questMark');
+-  if (q?.p) {
+-    const dx = q.p[0] - P.pos.x, dz = q.p[1] - P.pos.z, b = (Math.atan2(dx, -dz) * 180) / Math.PI;
+-    let d = b - bearing; d = ((d + 540) % 360) - 180;
+-    mk.style.display = Math.abs(d) < 48 ? 'block' : 'none'; mk.style.left = `${200 + d * 4}px`;
+-    $('questDist').textContent = `${Math.round(Math.hypot(dx, dz))} m`;
+-  } else { mk.style.display = 'none'; $('questDist').textContent = ''; }
+-}
+-(function buildCompass() {
+-  const strip = $('compassStrip'), names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+-  for (let d = 0; d <= 1080; d += 15) {
+-    const s = document.createElement('span'), k = d % 360;
+-    s.style.left = `${d * 4}px`; s.className = names[k] ? (k % 90 ? 'mid' : 'card') : 'tick'; s.textContent = names[k] || '·';
+-    strip.append(s);
+-  }
+-})();
+-function addChat(name: string, text: string) {
+-  const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: `${name}: ` }), text);
+-  $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
+-  setTimeout(() => d.classList.add('old'), 12000);
+-}
+-addEventListener('keydown', e => {
+-  if (!state.started) return;
+-  const input = $('chatInput'), P = state.player;
+-  if (e.code === 'Enter') {
+-    if (!P.typing && P.uiOpen) return;
+-    if (!P.typing) { P.typing = true; P.keys.clear(); input.style.display = 'block'; input.focus(); document.exitPointerLock?.(); }
+-    else { const t = input.value.trim(); if (t) (state.net.online ? state.net.chat(t) : addChat('You', t)); input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
+-    e.preventDefault();
+-  } else if (e.code === 'Escape' && P.typing) { input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
+-  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
+-});
+-
+-// ------------------------------------------------------------------ loop
+-let last = performance.now(), fpsT = 0, fpsN = 0, hudT = 0, envT = 99;
+-const pmrem = new THREE.PMREMGenerator(renderer);
+-let envRT: THREE.WebGLRenderTarget | null = null;
+-// Image-based lighting follows the day: refreshEnv() re-captures the live Sky into a PMREM every 6 s. The baked HDR
+-// (render/Environment.ts) lights the world until the first capture and, if capturing fails, for good ('hdr' mode,
+-// dimmed with the sun in applyTime()). __veil.envMode('hdr' | 'sky') switches by hand.
+-const SKY_ENV_INTENSITY = 0.45;
+-let envMode: 'sky' | 'hdr' = 'sky';
+-/** Light the scene with the baked HDR environment; false while it isn't loaded (or failed to). */
+-function useHDREnv(): boolean {
+-  if (!hdrEnv.texture) return false;
+-  scene.environment = hdrEnv.texture; scene.environmentIntensity = hdrEnv.intensity;
+-  return true;
+-}
+-/** Capture the live procedural Sky into scene.environment (every 6 s from frame()); if that throws, switch to the baked HDR. */
+-function refreshEnv() {
+-  if (envMode !== 'sky') return;
+-  try {
+-    const s = new THREE.Scene(); s.add(sky.clone());
+-    const rt = pmrem.fromScene(s, 0, 1, 20000);
+-    scene.environment = rt.texture; scene.environmentIntensity = SKY_ENV_INTENSITY;
+-    envRT?.dispose(); envRT = rt;
+-  } catch (e) {
+-    envMode = 'hdr';
+-    console.error(`Sky environment capture failed (main.ts refreshEnv): ${useHDREnv() ? 'lighting with the baked HDR' : 'keeping the last capture'} from now on`, e);
+-  }
+-}
+-function frame(now: number, manual = false) {
+-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+-  const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
+-  timeU.value = t;
+-  if (state.started) { state.combat.update(dt); P.update(dt, t); }
+-  else { // title screen: slow cinematic orbit over the plains toward the Spire
+-    const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
+-    camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
+-    camera.lookAt(SPIRE.p[0], 160, SPIRE.p[1]);
+-  }
+-  const cam = camera.position;
+-  applyTime(hourNow(worldT), t);
+-  if ((envT += dt) > 6) { refreshEnv(); envT = 0; }
+-  state.terrain.update(cam);
+-  state.flora.update(cam);
+-  state.grass.update(t, cam, state.started ? P.pos : null, keyDir, keyCol, amb);
+-  clouds.material.uniforms.uTime.value = t; clouds.position.copy(cam); sky.position.copy(cam); nightSky.position.copy(cam);
+-  ocean.position.x = Math.round(cam.x / 100) * 100; ocean.position.z = Math.round(cam.z / 100) * 100; ocean.userData.update(t);
+-  state.places.userData.crown.rotation.y = t * 0.2;
+-  for (const b of state.places.userData.beacons) b.mesh.rotation.y = t * 0.5;
+-  for (const m of state.mobs.mobs) {
+-    const d2 = m.group.position.distanceToSquared(cam), boss = m.boss;
+-    const near = d2 < 420 * 420 || (boss && d2 < 900 * 900);
+-    m.group.visible = near && !m.gone;
+-    if (near) m.update(worldT, dt);
+-    m.label.visible = !m.dead && d2 < (boss ? 160 : 55) ** 2;
+-  }
+-  state.story.update(t, dt);
+-  net.update(t, dt);
+-  if (state.started) net.sendState(P);
+-  const focus = state.started ? P.pos : cam; // shadow frustum follows the player
+-  sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(keyDir, 400);
+-  const reg = state.land.regionAt(cam.x, cam.z);
+-  setParticles(reg ? reg.particles : 'pollen');
+-  updateParticles(t, dt, cam);
+-  if (state.started && (hudT += dt) > 0.1) {
+-    hudT = 0;
+-    if (reg && reg !== state.region) { state.region = reg; regionToast(reg.name); }
+-    drawMinimap(); compass();
+-    $('hp').style.width = `${(P.hp / P.maxHp) * 100}%`; $('hpText').textContent = `${Math.ceil(P.hp)} / ${P.maxHp}`;
+-    $('stam').style.width = `${P.stamina}%`; $('stamWrap').style.opacity = P.stamina < 99 ? 1 : 0;
+-    $('lvl').textContent = `Lv ${state.inv.level}`; $('xp').style.width = `${(state.inv.xp / state.inv.xpNext) * 100}%`;
+-    $('online').textContent = net.online ? `${net.count} online` : 'offline (solo)';
+-    $('coords').textContent = `${reg?.name ?? 'Open sea'} · ${Math.round(P.pos.x)}, ${Math.round(P.pos.z)}`;
+-    if ($('mapOverlay').classList.contains('show')) drawFullMap();
+-  }
+-  fpsT += dt; fpsN++; if (fpsT > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsT = fpsN = 0; }
+-  post.render();
+-  if (!manual) requestAnimationFrame(frame);
+-}
+-
+-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); post.setSize(innerWidth, innerHeight); });
+-
+-// ------------------------------------------------------------------ title screen
+-$('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
+-$('colorInput').value = store.get('veil.color', '#1c1a22');
+-$('grassQ').value = store.get('veil.grass', '1');
+-$('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
+-$('playBtn').addEventListener('click', () => {
+-  if (!state.invUI) return; // still loading
+-  const name = $('nameInput').value.trim() || 'Wanderer', color = $('colorInput').value;
+-  store.set('veil.name', name); store.set('veil.color', color);
+-  setCloak(state.player.model, color); state.invUI.setCloak(color);
+-  state.net.onChat = addChat;
+-  state.net.onStatus = (s: string) => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
+-  state.net.connect(name, color);
+-  $('title').classList.remove('show'); $('assetNote').classList.remove('show');
+-  state.story.prologue(() => {
+-    $('hud').classList.add('show');
+-    state.started = true; state.region = null; state.invUI.enabled = true;
+-    hud.quest(state.story.objective());
+-    (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // the browser may refuse without a user gesture
+-  });
+-});
+-
+-if (await build().then(() => true, loadFailed)) {
+-  $('loading').classList.add('hide');
+-  $('title').classList.add('show');
+-  refreshEnv();
+-  requestAnimationFrame(frame);
+-}
+-// debug handle (also used for automated play-testing: tick(n) advances n frames even in a background tab)
+-window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | null) => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); },
+-  assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
+-  hdrEnv, // the baked HDR environment (render/Environment.ts)
+-  /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
+-  envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
++import * as THREE from 'three';
++import { Sky } from 'three/addons/objects/Sky.js';
++import { WORLD, REGIONS, TOWNS, BOSS_SITES, SPAWN } from './data/world.js';
++import { MOBS } from './data/mobs.js';
++import { TITLE } from './data/story.js';
++import { loadLand, Terrain, detailTextures, makeOcean, makeClouds } from './world/Land.js';
++import { makeNightSky } from './world/NightSky.js';
++import { Grass } from './world/Grass.js';
++import { Flora } from './world/Flora.js';
++import { buildPlaces, SPIRE } from './world/Places.js';
++import { spawnMobs } from './world/Mobs.js';
++import { loadManifest, preload, asset, assetFailed, assetFailures, onAssetFailure, loadTexture, loadTextureAsync, loadGLB, loadGLTF } from './world/Assets.js';
++import { Player, loadRig, setCloak } from './player/Player.js';
++import { Inventory } from './player/Inventory.js';
++import { Combat } from './player/Combat.js';
++import { InventoryUI } from './ui/InventoryUI.js';
++import { Story } from './story/Story.js';
++import { Net } from './net/Net.js';
++import { Post } from './render/Post.js';
++import { hdrEnv, loadHDREnvironment } from './render/Environment.js';
++import { GraphicsSettings, type GraphicsOptions } from './ui/GraphicsSettings.js';
++
++declare global { interface Window { __veil: any } } // debug / play-test handle, see the end of this file
++const START = SPAWN!; // data/world.js marks exactly one town as the start
++const mobInfo = (id: string) => (MOBS as Record<string, { name: string; level: number }>)[id];
++
++/** DOM lookup for the fixed HUD elements declared in index.html (they always exist, so the result is non-null). */
++const $ = (id: string): any => document.getElementById(id);
++const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
++let loadT0 = performance.now(), loadStep = '';
++const setLoad = (msg: string, k?: number) => { if (loadStep) console.log(`load: ${loadStep} ${Math.round(performance.now() - loadT0)} ms`); loadStep = msg; loadT0 = performance.now(); $('loadMsg').textContent = msg; if (k != null) $('loadBar').style.width = `${Math.round(k * 100)}%`; };
++const nextFrame = () => new Promise(r => setTimeout(r, 16)); // lets the loading bar paint; not tied to rAF, which pauses in background tabs
++document.querySelectorAll('.logo').forEach(e => { e.textContent = TITLE.name; });
++$('title').querySelector('.sub').textContent = TITLE.sub;
++
++// ------------------------------------------------------------------ renderer / scene
++const canvas: HTMLCanvasElement = $('view');
++// antialias covers the default framebuffer (the final post blit); the 3D scene itself gets 4x MSAA in Post.sceneRT
++const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
++renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
++renderer.setSize(innerWidth, innerHeight);
++renderer.toneMapping = THREE.ACESFilmicToneMapping;
++renderer.toneMappingExposure = 0.5;
++renderer.shadowMap.enabled = true;
++renderer.shadowMap.type = THREE.PCFShadowMap;
++
++const scene = new THREE.Scene();
++const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.3, 16000);
++const post = new Post(renderer, scene, camera);
++
++const sky = new Sky(); sky.scale.setScalar(12000); scene.add(sky);
++const nightSky = makeNightSky(); scene.add(nightSky);
++const clouds = makeClouds(); scene.add(clouds);
++const sun = new THREE.DirectionalLight('#ffe2b0', 3); // the sun by day, the moon by night
++sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
++Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 800 });
++sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.5;
++const hemi = new THREE.HemisphereLight('#c8d8f0', '#5a4a30', 0.8);
++scene.add(sun, sun.target, hemi);
++const ocean = makeOcean(); scene.add(ocean);
++
++// ------------------------------------------------------------------ graphics presets (ui/GraphicsSettings.ts)
++// The preset (auto-picked from the GPU on first run, O to change) sets render scale, MSAA, bloom, SSAO and the
++// shadow-map size; dynamic resolution then trims the render scale to hold the target frame rate.
++function applyGraphics(o: GraphicsOptions, pixelRatio: number) {
++  renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
++  post.setOptions({ msaa: o.msaa, bloom: o.bloom, ssao: o.ssao }); post.setSize(innerWidth, innerHeight);
++  sun.castShadow = o.shadows > 0;
++  if (o.shadows > 0 && sun.shadow.mapSize.x !== o.shadows) { sun.shadow.mapSize.set(o.shadows, o.shadows); sun.shadow.map?.dispose(); sun.shadow.map = null; }
++}
++const gfx = new GraphicsSettings(renderer, applyGraphics);
++gfx.mountPanel(document.body);
++gfx.applyNow();
++
++// ------------------------------------------------------------------ ambient particles (per region)
++/** Ambient particle look for one region (see REGIONS[].particles in data/world.js). */
++interface ParticleCfg { color: string; size: number; fall: number; drift: number; glow?: boolean; wind?: boolean }
++const PARTICLES: Record<string, ParticleCfg> = {
++  pollen: { color: '#fff0b0', size: 0.025, fall: -0.1, drift: 0.8 }, fireflies: { color: '#c8ff6a', size: 0.22, fall: 0, drift: 0.8, glow: true },
++  leaves: { color: '#e8802a', size: 0.25, fall: 1.2, drift: 1.4 }, glints: { color: '#e0f4ff', size: 0.14, fall: -0.05, drift: 0.3, glow: true },
++  embers: { color: '#ff7a2a', size: 0.18, fall: -2.2, drift: 1, glow: true }, snow: { color: '#ffffff', size: 0.2, fall: 2.5, drift: 1 },
++  dust: { color: '#e8d0a0', size: 0.12, fall: 0.1, drift: 3, wind: true }, glowmotes: { color: '#b0a0ff', size: 0.2, fall: -0.2, drift: 0.5, glow: true },
++  sparks: { color: '#8ad8ff', size: 0.14, fall: 0.5, drift: 1.5, glow: true },
++};
++const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
++  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
++  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
++const PN = 1200, PBOX = 70;
++const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PN * 3).map(() => (Math.random() - 0.5) * PBOX), 3));
++const pMat = new THREE.PointsMaterial({ size: 0.15, map: dotTex, transparent: true, depthWrite: false, opacity: 0.55 });
++const particles = new THREE.Points(pGeo, pMat); particles.frustumCulled = false; scene.add(particles);
++let pCfg: ParticleCfg = PARTICLES.pollen, pKind: string | null = null;
++function setParticles(kind: string) {
++  if (pKind === kind) return;
++  pKind = kind; pCfg = PARTICLES[kind] || PARTICLES.pollen;
++  pMat.color.set(pCfg.color); pMat.size = pCfg.size; pMat.blending = pCfg.glow ? THREE.AdditiveBlending : THREE.NormalBlending; pMat.needsUpdate = true;
++}
++function updateParticles(t: number, dt: number, c: THREE.Vector3) {
++  const a = pGeo.attributes.position.array as Float32Array, h = PBOX / 2, cc = [c.x, c.y, c.z];
++  for (let i = 0; i < PN; i++) {
++    const k = i * 3;
++    a[k] += Math.sin(t * 0.5 + i) * pCfg.drift * dt + (pCfg.wind ? pCfg.drift * dt : 0);
++    a[k + 1] -= pCfg.fall * dt * (0.6 + (i % 7) / 10);
++    a[k + 2] += Math.cos(t * 0.4 + i * 1.3) * pCfg.drift * dt;
++    for (let j = 0; j < 3; j++) { const lim = j === 1 ? h * 0.5 : h, d = a[k + j] - cc[j]; if (d > lim) a[k + j] -= lim * 2; else if (d < -lim) a[k + j] += lim * 2; }
++  }
++  pGeo.attributes.position.needsUpdate = true;
++}
++
++// ------------------------------------------------------------------ HUD (used by combat + story)
++let toastTimer = 0, bannerTimer = 0;
++/** Quest objective shown in the HUD (see Story.objective()); p is an optional [x, z] world marker. */
++interface Quest { title: string; text: string; p?: [number, number] | null }
++const hud = {
++  fxLayer: $('fx'),
++  toast(text: string, color = '#fff') { const el = $('toast'); el.textContent = text; el.style.color = color; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1800); },
++  loot(text: string, color: string) {
++    const d = document.createElement('div'); d.textContent = text; d.style.color = color; $('loot').prepend(d);
++    while ($('loot').children.length > 7) $('loot').lastChild.remove();
++    setTimeout(() => d.classList.add('old'), 3500); setTimeout(() => d.remove(), 5000);
++  },
++  banner(h: string, sub: string) { const el = $('banner'); el.querySelector('h2').textContent = h; el.querySelector('p').textContent = sub; el.classList.add('show'); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.classList.remove('show'), 4200); },
++  boss(b: { name: string; f: number } | null) { const el = $('bossBar'); el.classList.toggle('show', !!b); if (b) { el.querySelector('span').textContent = b.name; el.querySelector('i').style.width = `${b.f * 100}%`; } },
++  hurt() { const el = $('hurtFlash'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
++  death(by?: string) { $('death').querySelector('p').textContent = by ? `Slain by ${by}` : ''; $('death').classList.add('show'); },
++  respawned(town: string) { $('death').classList.remove('show'); hud.toast(`You wake in ${town}`, '#e8c26a'); },
++  quest(q: Quest) { state.quest = q; $('questTitle').textContent = q.title; $('questText').textContent = q.text; },
++};
++
++// ------------------------------------------------------------------ world build
++/**
++ * Everything the game loop works on. World systems are created in build() and are only read after it has
++ * finished, so they are typed as always present; they stay `any` until their modules are converted to TypeScript.
++ */
++interface VeilState {
++  land: any; terrain: any; grass: any; flora: any; places: any; mobs: any; player: any; net: any; inv: any; story: any; combat: any; invUI: any;
++  glowMats: { mat: THREE.MeshStandardMaterial; day: number; night: number }[];
++  region: any; started: boolean; hourOverride: number | null; quest: Quest | null;
++}
++const state: VeilState = { land: null, terrain: null, grass: null, flora: null, places: null, mobs: null, player: null, net: null, inv: null, story: null, combat: null, invUI: null,
++  glowMats: [], region: null, started: false, hourOverride: null, quest: null };
++const timeU = { value: 0 };
++
++// ------------------------------------------------------------------ asset failure notice (loading + title screens)
++/** Show / refresh the small non-fatal "some assets failed" notice while loading and on the title (hidden once playing). */
++function assetNotice() {
++  const el = $('assetNote'), n = assetFailures.length;
++  el.classList.toggle('show', n > 0 && !state.started);
++  if (!n) return;
++  el.textContent = `Some assets failed to load — using placeholders (${n})`;
++  el.title = assetFailures.map(f => `${f.kind}: ${f.path}`).join('\n');
++}
++onAssetFailure(assetNotice);
++/** build() failed with nothing left to fall back to (e.g. the terrain bake): say so on the loading screen instead of hanging. */
++function loadFailed(e: unknown): false {
++  console.error('Veilspire failed to load', e);
++  const m = $('loadMsg'); m.textContent = 'The world failed to load — see the browser console (F12), then reload'; m.classList.add('error');
++  return false;
++}
++
++// Every awaited load below is guarded: a failed asset is logged (console.error, naming it) and replaced by its
++// procedural version / placeholder, so only a failed terrain bake stops the game (see loadFailed()).
++async function build() {
++  // baked HDR sky light (render/Environment.ts), loaded in parallel and never awaited (an optional asset must not hold up
++  // the world); never rejects (null = failed). It lights the world until the first live-sky capture (refreshEnv), or
++  // from whenever it arrives if that capture has already failed.
++  void loadHDREnvironment(renderer, pmrem).then(tex => { if (tex && (!envRT || envMode === 'hdr')) useHDREnv(); });
++  let manifest: Record<string, any> = {};
++  try { manifest = await loadManifest(); } // resolves to {} itself on failure; guarded anyway
++  catch (e) { assetFailed('manifest', 'assets/manifest.json', e, 'continuing without it'); }
++  if (asset('art', 'title')) $('loading').style.background = `#0a0908 center / cover no-repeat url(${asset('art', 'title')})`;
++  // models: one failing category never blocks the others (and each resolves with whatever did load)
++  const loads = await Promise.allSettled([preload('buildings'), preload('flora'), loadRig()]);
++  const [buildingGLB, floraGLB] = loads.map((r, i) => {
++    if (r.status === 'fulfilled') return r.value;
++    assetFailed(['building models', 'flora models', 'character models'][i], ['assets/buildings/', 'assets/flora/', 'assets/characters/'][i], r.reason, 'using the procedural versions');
++    return {};
++  });
++  setLoad('Dreaming the continent…', 0);
++  try { state.land = await loadLand((k: number) => setLoad('Dreaming the continent…', k * 0.6)); }
++  catch (e) { throw new Error('the terrain bake failed (src/world/Land.js loadLand) and the world cannot exist without it', { cause: e }); }
++  setLoad('Raising terrain…', 0.62); await nextFrame();
++  state.terrain = new Terrain(state.land, detailTextures(manifest)); scene.add(state.terrain.group);
++  setLoad('Growing grass…', 0.7); await nextFrame();
++  state.grass = new Grass(state.land, +store.get('veil.grass', '1')); scene.add(state.grass.group);
++  setLoad('Planting forests…', 0.75); await nextFrame();
++  try { state.flora = new Flora(state.land, timeU, floraGLB); } // a model that loaded but can't be instanced: all-procedural flora
++  catch (e) { assetFailed('flora models', 'assets/flora/', e, 'rebuilding with procedural flora'); state.flora = new Flora(state.land, timeU, {}); }
++  scene.add(state.flora.group);
++  setLoad('Raising castles, pagodas and shrines…', 0.84); await nextFrame();
++  try { state.places = buildPlaces(state.land, state.glowMats, buildingGLB); }
++  catch (e) { assetFailed('building models', 'assets/buildings/', e, 'rebuilding with procedural buildings'); state.glowMats.length = 0; state.places = buildPlaces(state.land, state.glowMats, {}); }
++  scene.add(state.places);
++  setLoad('Waking the creatures…', 0.94); await nextFrame();
++  state.mobs = spawnMobs(state.land); scene.add(state.mobs.group);
++  state.player = new Player(state.land, camera, canvas);
++  state.player.colliders = state.places.userData.colliders;
++  scene.add(state.player.model);
++  // start in Emberhearth's plaza near Master Hayame
++  state.player.spawn(START.p[0] + 4, START.p[1] - 26);
++  state.player.camYaw = 0; state.player.facing = state.player.yaw = Math.PI;
++  state.net = new Net(scene);
++  state.inv = new Inventory();
++  state.story = new Story({ scene, land: state.land, player: state.player, inv: state.inv, hud, getName: () => store.get('veil.name', 'Wanderer') });
++  state.combat = new Combat({ scene, camera, player: state.player, inv: state.inv, mobs: state.mobs.mobs, net: state.net, hud, story: state.story });
++  state.player.hp = state.player.maxHp;
++  state.invUI = new InventoryUI({ inv: state.inv, player: state.player, combat: state.combat, cloak: '#1c1a22' });
++  buildMaps();
++  setLoad('Ready', 1);
++  console.log(`world: ${state.flora.count} flora instances, ${state.mobs.mobs.length} mobs`);
++}
++
++// ------------------------------------------------------------------ time of day (shared via the server clock)
++// By night the directional light becomes a bright blue moon, the hemisphere light stays up and
++// exposure rises, so the world reads as "moonlit" rather than black.
++const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), keyDir = new THREE.Vector3();
++const sunCol = new THREE.Color(), keyCol = new THREE.Color(), amb = new THREE.Color(), fogDay = new THREE.Color();
++const fogNight = new THREE.Color('#1c2c4c'), nightAmb = new THREE.Color(0.22, 0.28, 0.46), moonCol = new THREE.Color('#a8bcff'), white = new THREE.Color('#fff');
++const DAY_MINUTES = 24; // one in-game day = 24 real minutes
++const hourNow = (worldT: number): number => state.hourOverride ?? (16.9 + (worldT / (DAY_MINUTES * 60)) * 24) % 24;
++function applyTime(h: number, t: number) {
++  const elev = Math.sin(((h - 6) / 24) * Math.PI * 2) * 58;
++  const az = ((h / 24) * 360 - 30 + 360) % 360; // late afternoon sun sits north-west: backlit plains when heading out of town
++  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(az));
++  moonDir.set(-sunDir.x, Math.abs(sunDir.y) * 0.7 + 0.45, -sunDir.z).normalize();
++  const u = sky.material.uniforms;
++  u.sunPosition.value.copy(sunDir); u.turbidity.value = 4; u.rayleigh.value = 1.3; u.mieCoefficient.value = 0.0025; u.mieDirectionalG.value = 0.76;
++  const day = THREE.MathUtils.smoothstep(elev, -5, 10), night = 1 - day, golden = 1 - THREE.MathUtils.smoothstep(elev, 4, 35);
++  sunCol.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).multiplyScalar(day * 3.4);
++  // key light: sun by day, moon by night
++  const moonUp = night > 0.5;
++  keyDir.copy(moonUp ? moonDir : sunDir);
++  sun.color.setRGB(1, 0.93 - golden * 0.28, 0.82 - golden * 0.5).lerp(moonCol, night);
++  sun.intensity = moonUp ? 1.35 * night : 3.4 * day;
++  keyCol.copy(sunCol).add(moonCol.clone().multiplyScalar(0.45 * night));
++  amb.setRGB(0.55, 0.62, 0.78).multiplyScalar(0.25 + 0.75 * day).lerp(nightAmb, night);
++  hemi.intensity = 0.3 + 0.8 * day + 0.9 * night; hemi.color.copy(amb).multiplyScalar(1.4); hemi.groundColor.set('#5a4a30').lerp(new THREE.Color('#262a3a'), night);
++  fogDay.setRGB(0.8, 0.7 - golden * 0.06, 0.54 - golden * 0.12).multiplyScalar(0.85);
++  post.u.uFogCol.value.copy(fogDay).lerp(fogNight, night);
++  post.u.uSunCol.value.copy(sunCol).multiplyScalar(0.35).add(moonCol.clone().multiplyScalar(0.08 * night));
++  post.u.uSunDir.value.copy(keyDir);
++  renderer.toneMappingExposure = 0.6 * day + 0.9 * night;
++  post.u.uGrade.value.y = 1.12 - 0.42 * night; // moonlight reads desaturated / blue
++  const nu = nightSky.material.uniforms; nu.uNight.value = THREE.MathUtils.smoothstep(night, 0.15, 0.9); nu.uMoonDir.value.copy(moonDir); nu.uTime.value = t;
++  const cu = clouds.material.uniforms;
++  cu.uSunDir.value.copy(keyDir); cu.uSunCol.value.copy(keyCol).multiplyScalar(0.3 + 0.1 * golden); cu.uAmb.value.copy(amb).multiplyScalar(1.1).lerp(white, 0.2 * day);
++  if (envMode === 'hdr') // static env (live capture off): dim it with the sun like the capture would (~ sin(elev) + 0.1, 1 at ~17:00)
++    scene.environmentIntensity = (scene.environment === hdrEnv.texture ? hdrEnv.intensity : SKY_ENV_INTENSITY) * day * (Math.max(0, Math.sin(THREE.MathUtils.degToRad(elev))) + 0.1) / 0.38;
++  for (const g of state.glowMats) g.mat.emissiveIntensity = THREE.MathUtils.lerp(g.night, g.day, day);
++  for (const b of state.places.userData.beacons) b.light.intensity = 600 * night;
++  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
++  $('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
++}
++
++// ------------------------------------------------------------------ maps (minimap + full map, M)
++const MAP = 512;
++let mapImg!: HTMLCanvasElement; // built once by buildMaps()
++function buildMaps() {
++  const L = state.land, c = document.createElement('canvas'); c.width = c.height = MAP;
++  const g = c.getContext('2d')!, img = g.createImageData(MAP, MAP), col = new THREE.Color(), tip = new THREE.Color();
++  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
++    const wx = (x / MAP - 0.5) * WORLD.size, wz = (y / MAP - 0.5) * WORLD.size, h = L.heightAt(wx, wz), i = (y * MAP + x) * 4;
++    if (h < 0) col.setRGB(0.12, Math.max(0.12, 0.34 + h / 150), Math.max(0.2, 0.44 + h / 150));
++    else {
++      L.groundAt(wx, wz, col).convertLinearToSRGB();
++      const d = L.grassAt(wx, wz), reg = L.regionAt(wx, wz);
++      if (d > 0.3 && reg) col.lerp(tip.setStyle(reg.grass.tip), d * 0.4);
++    }
++    col.offsetHSL(0, 0, -(L.heightAt(wx - 8, wz - 8) - h) * 0.02); // hill shading
++    img.data[i] = col.r * 255; img.data[i + 1] = col.g * 255; img.data[i + 2] = col.b * 255; img.data[i + 3] = 255;
++  }
++  g.putImageData(img, 0, 0);
++  mapImg = c;
++}
++const toMap = (v: number, size: number) => (v / WORLD.size + 0.5) * size;
++function drawMarkers(g: CanvasRenderingContext2D, size: number, scale = 1) {
++  g.textAlign = 'center';
++  for (const t of TOWNS) {
++    const x = toMap(t.p[0], size), y = toMap(t.p[1], size);
++    g.fillStyle = '#ffcf6a'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill();
++    if (scale > 1) { g.font = '600 13px Segoe UI'; g.fillStyle = '#fff'; g.fillText(t.name, x, y - 10); }
++  }
++  const freed = state.inv.story.freed;
++  for (const b of BOSS_SITES) {
++    const x = toMap(b.p[0], size), y = toMap(b.p[1], size), done = freed.includes(b.warden);
++    g.strokeStyle = done ? '#8ad8a0' : '#ff4a5a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6 * scale, 0, 7); g.stroke();
++    g.fillStyle = done ? '#8ad8a0' : '#ff4a5a'; g.beginPath(); g.arc(x, y, 2 * scale, 0, 7); g.fill();
++    if (scale > 1) { g.font = '12px Segoe UI'; g.fillStyle = done ? '#b8f0c8' : '#ffb0b8'; g.fillText(`${mobInfo(b.warden).name} · Lv ${mobInfo(b.warden).level}${done ? ' ✓' : ''}`, x, y + 20); }
++  }
++  const sx = toMap(SPIRE.p[0], size), sy = toMap(SPIRE.p[1], size);
++  g.fillStyle = '#e8d8ff'; g.fillRect(sx - 3 * scale, sy - 3 * scale, 6 * scale, 6 * scale);
++  if (scale > 1) for (const r of REGIONS) { g.font = 'italic 600 16px Georgia'; g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(r.name, toMap(r.c[0], size), toMap(r.c[1], size)); }
++  if (state.quest?.p) { // objective marker
++    const qx = toMap(state.quest.p[0], size), qy = toMap(state.quest.p[1], size);
++    g.strokeStyle = '#ffd24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(qx, qy - 9 * scale); g.lineTo(qx + 7 * scale, qy); g.lineTo(qx, qy + 9 * scale); g.lineTo(qx - 7 * scale, qy); g.closePath(); g.stroke();
++  }
++  for (const r of state.net.remotes.values()) { g.fillStyle = '#6affff'; g.beginPath(); g.arc(toMap(r.model.position.x, size), toMap(r.model.position.z, size), 3.5 * scale, 0, 7); g.fill(); }
++  const p = state.player, px = toMap(p.pos.x, size), py = toMap(p.pos.z, size), a = Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw));
++  g.fillStyle = '#ffffff'; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
++  g.moveTo(px + Math.cos(a) * 8 * scale, py + Math.sin(a) * 8 * scale);
++  g.lineTo(px + Math.cos(a + 2.5) * 5 * scale, py + Math.sin(a + 2.5) * 5 * scale);
++  g.lineTo(px + Math.cos(a - 2.5) * 5 * scale, py + Math.sin(a - 2.5) * 5 * scale);
++  g.closePath(); g.fill(); g.stroke();
++}
++function drawMinimap() {
++  const c = $('minimap'), g = c.getContext('2d'), s = c.width, p = state.player.pos, big = s * 6; // ~680 m across
++  g.clearRect(0, 0, s, s); g.save(); g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.clip();
++  g.translate(s / 2 - toMap(p.x, big), s / 2 - toMap(p.z, big));
++  g.drawImage(mapImg, 0, 0, big, big);
++  drawMarkers(g, big);
++  g.restore();
++  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.beginPath(); g.arc(s / 2, s / 2, s / 2 - 2, 0, 7); g.stroke();
++  g.fillStyle = '#fff'; g.font = '700 12px Segoe UI'; g.textAlign = 'center'; g.fillText('N', s / 2, 14);
++}
++function drawFullMap() { const c = $('fullmap'), g = c.getContext('2d'); g.drawImage(mapImg, 0, 0, c.width, c.height); drawMarkers(g, c.width, 1.6); }
++
++// ------------------------------------------------------------------ HUD
++let regionTimer = 0;
++function regionToast(name: string) { const el = $('regionToast'); el.textContent = name; el.classList.add('show'); clearTimeout(regionTimer); regionTimer = setTimeout(() => el.classList.remove('show'), 3500); }
++function compass() {
++  const P = state.player, bearing = (((-P.camYaw * 180) / Math.PI) % 360 + 360) % 360; // 0 = north (-Z), 90 = east
++  $('compassStrip').style.transform = `translateX(${200 - (bearing + 360) * 4}px)`;
++  const q = state.quest, mk = $('questMark');
++  if (q?.p) {
++    const dx = q.p[0] - P.pos.x, dz = q.p[1] - P.pos.z, b = (Math.atan2(dx, -dz) * 180) / Math.PI;
++    let d = b - bearing; d = ((d + 540) % 360) - 180;
++    mk.style.display = Math.abs(d) < 48 ? 'block' : 'none'; mk.style.left = `${200 + d * 4}px`;
++    $('questDist').textContent = `${Math.round(Math.hypot(dx, dz))} m`;
++  } else { mk.style.display = 'none'; $('questDist').textContent = ''; }
++}
++(function buildCompass() {
++  const strip = $('compassStrip'), names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
++  for (let d = 0; d <= 1080; d += 15) {
++    const s = document.createElement('span'), k = d % 360;
++    s.style.left = `${d * 4}px`; s.className = names[k] ? (k % 90 ? 'mid' : 'card') : 'tick'; s.textContent = names[k] || '·';
++    strip.append(s);
++  }
++})();
++function addChat(name: string, text: string) {
++  const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: `${name}: ` }), text);
++  $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
++  setTimeout(() => d.classList.add('old'), 12000);
++}
++addEventListener('keydown', e => {
++  if (!state.started) return;
++  const input = $('chatInput'), P = state.player;
++  if (e.code === 'Enter') {
++    if (!P.typing && P.uiOpen) return;
++    if (!P.typing) { P.typing = true; P.keys.clear(); input.style.display = 'block'; input.focus(); document.exitPointerLock?.(); }
++    else { const t = input.value.trim(); if (t) (state.net.online ? state.net.chat(t) : addChat('You', t)); input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
++    e.preventDefault();
++  } else if (e.code === 'Escape' && P.typing) { input.value = ''; input.style.display = 'none'; input.blur(); P.typing = false; }
++  else if ((e.code === 'KeyO' || (e.code === 'Escape' && gfx.open)) && !P.typing && (!P.uiOpen || gfx.open)) { // graphics panel
++    const show = e.code === 'KeyO' ? !gfx.open : false; gfx.toggle(show); P.uiOpen = show; P.keys.clear();
++    if (show) document.exitPointerLock?.(); else (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {});
++  }
++  else if (e.code === 'KeyM' && !P.typing && !P.uiOpen) { const m = $('mapOverlay'); m.classList.toggle('show'); if (m.classList.contains('show')) drawFullMap(); }
++});
++
++// ------------------------------------------------------------------ loop
++let last = performance.now(), fpsT = 0, fpsN = 0, hudT = 0, envT = 99;
++const pmrem = new THREE.PMREMGenerator(renderer);
++let envRT: THREE.WebGLRenderTarget | null = null;
++// Image-based lighting follows the day: refreshEnv() re-captures the live Sky into a PMREM every 6 s. The baked HDR
++// (render/Environment.ts) lights the world until the first capture and, if capturing fails, for good ('hdr' mode,
++// dimmed with the sun in applyTime()). __veil.envMode('hdr' | 'sky') switches by hand.
++const SKY_ENV_INTENSITY = 0.45;
++let envMode: 'sky' | 'hdr' = 'sky';
++/** Light the scene with the baked HDR environment; false while it isn't loaded (or failed to). */
++function useHDREnv(): boolean {
++  if (!hdrEnv.texture) return false;
++  scene.environment = hdrEnv.texture; scene.environmentIntensity = hdrEnv.intensity;
++  return true;
++}
++/** Capture the live procedural Sky into scene.environment (every 6 s from frame()); if that throws, switch to the baked HDR. */
++function refreshEnv() {
++  if (envMode !== 'sky') return;
++  try {
++    const s = new THREE.Scene(); s.add(sky.clone());
++    const rt = pmrem.fromScene(s, 0, 1, 20000);
++    scene.environment = rt.texture; scene.environmentIntensity = SKY_ENV_INTENSITY;
++    envRT?.dispose(); envRT = rt;
++  } catch (e) {
++    envMode = 'hdr';
++    console.error(`Sky environment capture failed (main.ts refreshEnv): ${useHDREnv() ? 'lighting with the baked HDR' : 'keeping the last capture'} from now on`, e);
++  }
++}
++function frame(now: number, manual = false) {
++  if (!manual) gfx.frame(now - last); // dynamic resolution watches real frame times only
++  const dt = Math.min(0.05, (now - last) / 1000); last = now;
++  const net = state.net, worldT = net.time(), t = now / 1000, P = state.player;
++  timeU.value = t;
++  if (state.started) { state.combat.update(dt); P.update(dt, t); }
++  else { // title screen: slow cinematic orbit over the plains toward the Spire
++    const a = t * 0.03, cx = START.p[0], cz = START.p[1] - 260;
++    camera.position.set(cx + Math.sin(a) * 90, state.land.heightAt(cx, cz) + 12, cz + Math.cos(a) * 90);
++    camera.lookAt(SPIRE.p[0], 160, SPIRE.p[1]);
++  }
++  const cam = camera.position;
++  applyTime(hourNow(worldT), t);
++  if ((envT += dt) > 6) { refreshEnv(); envT = 0; }
++  state.terrain.update(cam);
++  state.flora.update(cam);
++  state.grass.update(t, cam, state.started ? P.pos : null, keyDir, keyCol, amb);
++  clouds.material.uniforms.uTime.value = t; clouds.position.copy(cam); sky.position.copy(cam); nightSky.position.copy(cam);
++  ocean.position.x = Math.round(cam.x / 100) * 100; ocean.position.z = Math.round(cam.z / 100) * 100; ocean.userData.update(t);
++  state.places.userData.crown.rotation.y = t * 0.2;
++  for (const b of state.places.userData.beacons) b.mesh.rotation.y = t * 0.5;
++  for (const m of state.mobs.mobs) {
++    const d2 = m.group.position.distanceToSquared(cam), boss = m.boss;
++    const near = d2 < 420 * 420 || (boss && d2 < 900 * 900);
++    m.group.visible = near && !m.gone;
++    if (near) m.update(worldT, dt);
++    m.label.visible = !m.dead && d2 < (boss ? 160 : 55) ** 2;
++  }
++  state.story.update(t, dt);
++  net.update(t, dt);
++  if (state.started) net.sendState(P);
++  const focus = state.started ? P.pos : cam; // shadow frustum follows the player
++  sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(keyDir, 400);
++  const reg = state.land.regionAt(cam.x, cam.z);
++  setParticles(reg ? reg.particles : 'pollen');
++  updateParticles(t, dt, cam);
++  if (state.started && (hudT += dt) > 0.1) {
++    hudT = 0;
++    if (reg && reg !== state.region) { state.region = reg; regionToast(reg.name); }
++    drawMinimap(); compass();
++    $('hp').style.width = `${(P.hp / P.maxHp) * 100}%`; $('hpText').textContent = `${Math.ceil(P.hp)} / ${P.maxHp}`;
++    $('stam').style.width = `${P.stamina}%`; $('stamWrap').style.opacity = P.stamina < 99 ? 1 : 0;
++    $('lvl').textContent = `Lv ${state.inv.level}`; $('xp').style.width = `${(state.inv.xp / state.inv.xpNext) * 100}%`;
++    $('online').textContent = net.online ? `${net.count} online` : 'offline (solo)';
++    $('coords').textContent = `${reg?.name ?? 'Open sea'} · ${Math.round(P.pos.x)}, ${Math.round(P.pos.z)}`;
++    if ($('mapOverlay').classList.contains('show')) drawFullMap();
++  }
++  fpsT += dt; fpsN++; if (fpsT > 0.5) { $('fps').textContent = `${Math.round(fpsN / fpsT)} fps`; fpsT = fpsN = 0; }
++  post.render();
++  if (!manual) requestAnimationFrame(frame);
++}
++
++addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); gfx.applyNow(); }); // re-sizes the renderer and post chain
++
++// ------------------------------------------------------------------ title screen
++$('nameInput').value = store.get('veil.name', `Ronin${Math.floor(Math.random() * 900 + 100)}`);
++$('colorInput').value = store.get('veil.color', '#1c1a22');
++$('grassQ').value = store.get('veil.grass', '1');
++$('grassQ').addEventListener('change', (e: Event) => { store.set('veil.grass', (e.target as HTMLSelectElement).value); location.reload(); });
++$('gfxQ').value = gfx.opts.preset === 'custom' ? 'custom' : gfx.opts.preset;
++$('gfxQ').addEventListener('change', (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v !== 'custom') gfx.setPreset(v as any); });
++$('playBtn').addEventListener('click', () => {
++  if (!state.invUI) return; // still loading
++  const name = $('nameInput').value.trim() || 'Wanderer', color = $('colorInput').value;
++  store.set('veil.name', name); store.set('veil.color', color);
++  setCloak(state.player.model, color); state.invUI.setCloak(color);
++  state.net.onChat = addChat;
++  state.net.onStatus = (s: string) => { $('online').textContent = s === 'online' ? `${state.net.count} online` : 'offline (solo)'; };
++  state.net.connect(name, color);
++  $('title').classList.remove('show'); $('assetNote').classList.remove('show');
++  state.story.prologue(() => {
++    $('hud').classList.add('show');
++    state.started = true; state.region = null; state.invUI.enabled = true;
++    hud.quest(state.story.objective());
++    (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // the browser may refuse without a user gesture
++  });
++});
++
++if (await build().then(() => true, loadFailed)) {
++  $('loading').classList.add('hide');
++  $('title').classList.add('show');
++  refreshEnv();
++  requestAnimationFrame(frame);
++}
++// debug handle (also used for automated play-testing: tick(n) advances n frames even in a background tab)
++window.__veil = { state, scene, camera, renderer, post, setHour: (h: number | null) => (state.hourOverride = h), tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) frame(last + dt * 1000, true); },
++  assets: { loadTexture, loadTextureAsync, loadGLB, loadGLTF, failures: assetFailures }, // the game's own (failure-safe) loaders, for testing the fallbacks
++  hdrEnv, // the baked HDR environment (render/Environment.ts)
++  gfx, // graphics presets / dynamic resolution (ui/GraphicsSettings.ts); gfx.stats() gives the smoothed frame time
++  /** Get / set the environment source: 'sky' = live capture every 6 s (default), 'hdr' = the baked HDR (the capture-failure fallback). */
++  envMode: (m?: 'sky' | 'hdr') => { if (m === 'hdr') { envMode = 'hdr'; useHDREnv(); } else if (m === 'sky') { envMode = 'sky'; envT = 99; } return envMode; } };
+diff --git a/src/render/Post.js b/src/render/Post.js
+deleted file mode 100644
+index fd3ac5d..0000000
+--- a/src/render/Post.js
++++ /dev/null
+@@ -1,78 +0,0 @@
+-import * as THREE from 'three';
+-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+-
+-// Scene -> HDR target (MSAA + depth) -> atmosphere (height fog + sun in-scatter) + colour grade
+-// -> bloom -> ACES tone map / sRGB. The atmosphere pass does most of the "cinematic haze" work.
+-const AtmosShader = {
+-  uniforms: {
+-    tColor: { value: null }, tDepth: { value: null },
+-    uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() },
+-    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.9, 0.7) }, uFogCol: { value: new THREE.Color(0.7, 0.75, 0.8) },
+-    uDensity: { value: 0.00045 }, uFalloff: { value: 0.012 }, uExposure: { value: 1 },
+-    uGrade: { value: new THREE.Vector4(1.12, 1.12, 0.03, 0.35) }, // contrast, saturation, warmth, vignette
+-  },
+-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+-  fragmentShader: /* glsl */`
+-    uniform sampler2D tColor, tDepth; uniform mat4 uProjInv, uCamWorld; uniform vec3 uCamPos, uSunDir, uSunCol, uFogCol;
+-    uniform float uDensity, uFalloff, uExposure; uniform vec4 uGrade; varying vec2 vUv;
+-    void main() {
+-      vec3 col = min(texture2D(tColor, vUv).rgb, vec3(10.0)); // the Sky shader's sun disc is ~1e4; keep bloom sane
+-      float depth = texture2D(tDepth, vUv).r;
+-      vec4 v = uProjInv * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0); v /= v.w;
+-      vec3 world = (uCamWorld * vec4(v.xyz, 1.0)).xyz;
+-      vec3 ray = world - uCamPos; float dist = length(ray); vec3 dir = ray / max(dist, 1e-4);
+-      bool sky = depth >= 0.99999;
+-      if (sky) { dist = 6000.0; col *= 0.5; }
+-      // analytic exponential height fog
+-      float fall = uFalloff * dir.y;
+-      float integ = abs(fall) > 1e-4 ? (1.0 - exp(-fall * dist)) / fall : dist;
+-      float fog = 1.0 - exp(-uDensity * exp(-uFalloff * max(uCamPos.y, -20.0)) * integ);
+-      if (sky) fog *= smoothstep(0.35, 0.0, dir.y) * 0.85; // only a horizon band over the sky
+-      float sunAmt = pow(max(dot(dir, uSunDir), 0.0), 6.0);
+-      vec3 fogCol = mix(uFogCol, uSunCol * 1.2, sunAmt * 0.6);
+-      col = mix(col, fogCol, clamp(fog, 0.0, 1.0));
+-      if (!sky) col += uSunCol * pow(max(dot(dir, uSunDir), 0.0), 60.0) * 0.08; // faint glare near the sun
+-      // grade (linear HDR, before tone mapping)
+-      col *= uExposure;
+-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+-      col = mix(vec3(l), col, uGrade.y);
+-      col = pow(max(col, 0.0) / 0.18, vec3(uGrade.x)) * 0.18;
+-      col *= vec3(1.0 + uGrade.z, 1.0, 1.0 - uGrade.z);
+-      vec2 q = vUv - 0.5; col *= 1.0 - dot(q, q) * uGrade.w * 2.0;
+-      gl_FragColor = vec4(col, 1.0);
+-    }`,
+-};
+-
+-export class Post {
+-  constructor(renderer, scene, camera) {
+-    this.renderer = renderer; this.scene = scene; this.camera = camera;
+-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+-    this.sceneRT = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(size.x, size.y) });
+-    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
+-    this.atmos = new ShaderPass(AtmosShader, 'tNone'); // reads our own scene target, not the composer chain
+-    this.atmos.uniforms.tColor.value = this.sceneRT.texture;
+-    this.atmos.uniforms.tDepth.value = this.sceneRT.depthTexture;
+-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.12, 0.45, 2.5);
+-    this.composer.addPass(this.atmos);
+-    this.composer.addPass(this.bloom);
+-    this.composer.addPass(new OutputPass());
+-    this.u = this.atmos.uniforms;
+-  }
+-  setSize(w, h) {
+-    const pr = this.renderer.getPixelRatio();
+-    this.sceneRT.setSize(w * pr, h * pr);
+-    this.composer.setSize(w, h);
+-  }
+-  render() {
+-    const r = this.renderer, c = this.camera;
+-    r.setRenderTarget(this.sceneRT);
+-    r.render(this.scene, c);
+-    this.u.uProjInv.value.copy(c.projectionMatrixInverse);
+-    this.u.uCamWorld.value.copy(c.matrixWorld);
+-    this.u.uCamPos.value.copy(c.position);
+-    this.composer.render();
+-  }
+-}
+diff --git a/src/render/Post.ts b/src/render/Post.ts
+new file mode 100644
+index 0000000..78eba1a
+--- /dev/null
++++ b/src/render/Post.ts
+@@ -0,0 +1,179 @@
++/**
++ * Veilspire post-processing chain.
++ * Author: Claude. Roadmap step 4 converted this file from Post.js to TypeScript. It added a screen-space ambient
++ * occlusion pass and an explicit tone-map ShaderPass (replacing OutputPass), and made MSAA / bloom / SSAO switchable
++ * at runtime so the graphics presets in ui/GraphicsSettings.ts can drive them.
++ */
++import * as THREE from 'three';
++import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
++import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
++import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
++import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
++
++// Scene -> HDR target (MSAA + depth) -> atmosphere (height fog + sun in-scatter) + colour grade
++// -> bloom -> ACES tone map / sRGB. The atmosphere pass does most of the "cinematic haze" work.
++// The first stage plays the role of a RenderPass. It renders into our own target rather than the composer chain
++// because the atmosphere and SSAO passes need the scene's depth texture.
++const AtmosShader = {
++  defines: { USE_AO: 0 },
++  uniforms: {
++    tColor: { value: null }, tDepth: { value: null }, tAO: { value: null },
++    uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() },
++    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.9, 0.7) }, uFogCol: { value: new THREE.Color(0.7, 0.75, 0.8) },
++    uDensity: { value: 0.00045 }, uFalloff: { value: 0.012 }, uExposure: { value: 1 },
++    uGrade: { value: new THREE.Vector4(1.12, 1.12, 0.03, 0.35) }, // contrast, saturation, warmth, vignette
++  },
++  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
++  fragmentShader: /* glsl */`
++    uniform sampler2D tColor, tDepth, tAO; uniform mat4 uProjInv, uCamWorld; uniform vec3 uCamPos, uSunDir, uSunCol, uFogCol;
++    uniform float uDensity, uFalloff, uExposure; uniform vec4 uGrade; varying vec2 vUv;
++    void main() {
++      vec3 col = min(texture2D(tColor, vUv).rgb, vec3(10.0)); // the Sky shader's sun disc is ~1e4; keep bloom sane
++      float depth = texture2D(tDepth, vUv).r;
++      vec4 v = uProjInv * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0); v /= v.w;
++      vec3 world = (uCamWorld * vec4(v.xyz, 1.0)).xyz;
++      vec3 ray = world - uCamPos; float dist = length(ray); vec3 dir = ray / max(dist, 1e-4);
++      bool sky = depth >= 0.99999;
++      if (sky) { dist = 6000.0; col *= 0.5; }
++      #if USE_AO
++      if (!sky) col *= texture2D(tAO, vUv).r; // ambient occlusion darkens the surface, not the fog in front of it
++      #endif
++      // analytic exponential height fog
++      float fall = uFalloff * dir.y;
++      float integ = abs(fall) > 1e-4 ? (1.0 - exp(-fall * dist)) / fall : dist;
++      float fog = 1.0 - exp(-uDensity * exp(-uFalloff * max(uCamPos.y, -20.0)) * integ);
++      if (sky) fog *= smoothstep(0.35, 0.0, dir.y) * 0.85; // only a horizon band over the sky
++      float sunAmt = pow(max(dot(dir, uSunDir), 0.0), 6.0);
++      vec3 fogCol = mix(uFogCol, uSunCol * 1.2, sunAmt * 0.6);
++      col = mix(col, fogCol, clamp(fog, 0.0, 1.0));
++      if (!sky) col += uSunCol * pow(max(dot(dir, uSunDir), 0.0), 60.0) * 0.08; // faint glare near the sun
++      // grade (linear HDR, before tone mapping)
++      col *= uExposure;
++      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
++      col = mix(vec3(l), col, uGrade.y);
++      col = pow(max(col, 0.0) / 0.18, vec3(uGrade.x)) * 0.18;
++      col *= vec3(1.0 + uGrade.z, 1.0, 1.0 - uGrade.z);
++      vec2 q = vUv - 0.5; col *= 1.0 - dot(q, q) * uGrade.w * 2.0;
++      gl_FragColor = vec4(col, 1.0);
++    }`,
++};
++
++/**
++ * Depth-only screen-space ambient occlusion, rendered at half resolution into Post.aoRT.
++ * View-space positions are rebuilt from the scene depth texture and normals come from their screen derivatives.
++ * Unlike three's SSAOPass / GTAOPass it needs no second scene render (for normals), which integrated GPUs can't afford.
++ */
++const SSAOShader = {
++  uniforms: {
++    tDepth: { value: null }, uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() },
++    uRadius: { value: 0.9 }, uIntensity: { value: 1.1 }, uFade: { value: 90 },
++  },
++  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
++  fragmentShader: /* glsl */`
++    uniform sampler2D tDepth; uniform mat4 uProj, uProjInv; uniform float uRadius, uIntensity, uFade; varying vec2 vUv;
++    vec3 viewPos(vec2 uv) { vec4 v = uProjInv * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).r * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
++    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
++    void main() {
++      float depth = texture2D(tDepth, vUv).r;
++      if (depth >= 0.99999) { gl_FragColor = vec4(1.0); return; }
++      vec3 p = viewPos(vUv), n = normalize(cross(dFdx(p), dFdy(p)));
++      float fade = 1.0 - smoothstep(uFade * 0.6, uFade, -p.z);
++      if (fade <= 0.0) { gl_FragColor = vec4(1.0); return; }
++      vec3 t = normalize(abs(n.y) < 0.99 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0))), b = cross(n, t);
++      float a = hash(gl_FragCoord.xy) * 6.2831853, occ = 0.0;
++      const int N = 10;
++      for (int i = 0; i < N; i++) { // golden-angle spiral over the normal hemisphere, rotated per pixel
++        float fi = (float(i) + 0.5) / float(N), ang = a + float(i) * 2.3999632, r = sqrt(fi);
++        vec3 s = p + (t * cos(ang) * r + b * sin(ang) * r + n * (0.25 + 0.75 * fi)) * uRadius * fi;
++        vec4 c = uProj * vec4(s, 1.0); vec2 suv = c.xy / c.w * 0.5 + 0.5;
++        float sz = viewPos(suv).z;
++        float range = smoothstep(0.0, 1.0, uRadius / abs(p.z - sz));
++        occ += (sz >= s.z + 0.03 ? 1.0 : 0.0) * range;
++      }
++      float ao = 1.0 - occ / float(N) * uIntensity * fade;
++      gl_FragColor = vec4(vec3(clamp(ao, 0.0, 1.0)), 1.0);
++    }`,
++};
++
++/** Final pass: exposure + ACES filmic tone mapping + linear -> sRGB. It replaces OutputPass so the curve is explicit and tunable. */
++const ToneMapShader = {
++  uniforms: { tDiffuse: { value: null }, uExposure: { value: 1 } },
++  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
++  fragmentShader: /* glsl */`
++    uniform sampler2D tDiffuse; uniform float uExposure; varying vec2 vUv;
++    // ACES fit by Stephen Hill (same curve and exposure scale as three's ACESFilmicToneMapping)
++    vec3 veilRRTFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
++    vec3 veilACES(vec3 c) {
++      const mat3 IN = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
++      const mat3 OUT = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
++      c *= uExposure / 0.6; c = OUT * veilRRTFit(IN * c); return clamp(c, 0.0, 1.0);
++    }
++    vec3 veilSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
++    void main() { gl_FragColor = vec4(veilSRGB(veilACES(texture2D(tDiffuse, vUv).rgb)), 1.0); }`,
++};
++
++/** Runtime-switchable parts of the chain (see GraphicsSettings presets). */
++export interface PostOptions { msaa: number; bloom: boolean; ssao: boolean }
++
++export class Post {
++  renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
++  sceneRT: THREE.WebGLRenderTarget; aoRT: THREE.WebGLRenderTarget; composer: EffectComposer;
++  atmos: ShaderPass; bloom: UnrealBloomPass; tone: ShaderPass; ssao: FullScreenQuad;
++  /** Atmosphere uniforms (fog / sun / grade), driven by main.ts applyTime(). */
++  u: Record<string, THREE.IUniform>;
++  opts: PostOptions = { msaa: 4, bloom: true, ssao: false };
++
++  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
++    this.renderer = renderer; this.scene = scene; this.camera = camera;
++    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
++    this.sceneRT = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(size.x, size.y) });
++    this.aoRT = new THREE.WebGLRenderTarget(Math.ceil(size.x / 2), Math.ceil(size.y / 2), { depthBuffer: false });
++    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
++    this.atmos = new ShaderPass(AtmosShader, 'tNone'); // reads our own scene target, not the composer chain
++    this.atmos.uniforms.tColor.value = this.sceneRT.texture;
++    this.atmos.uniforms.tDepth.value = this.sceneRT.depthTexture;
++    this.atmos.uniforms.tAO.value = this.aoRT.texture;
++    this.ssao = new FullScreenQuad(new THREE.ShaderMaterial({ ...SSAOShader, uniforms: THREE.UniformsUtils.clone(SSAOShader.uniforms), depthTest: false, depthWrite: false }));
++    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.12, 0.45, 2.5);
++    this.tone = new ShaderPass(ToneMapShader);
++    this.tone.material.toneMapped = false; // we tone map ourselves; stop three prepending its own curve
++    this.composer.addPass(this.atmos);
++    this.composer.addPass(this.bloom);
++    this.composer.addPass(this.tone);
++    this.u = this.atmos.uniforms;
++  }
++
++  /** Switch MSAA sample count, bloom and SSAO without rebuilding the chain. */
++  setOptions(o: Partial<PostOptions>) {
++    const n = { ...this.opts, ...o };
++    if (n.msaa !== this.sceneRT.samples) { this.sceneRT.samples = n.msaa; this.sceneRT.dispose(); } // reallocated on next use
++    this.bloom.enabled = n.bloom;
++    if (n.ssao !== this.opts.ssao) { (this.atmos.material as THREE.ShaderMaterial).defines.USE_AO = n.ssao ? 1 : 0; this.atmos.material.needsUpdate = true; }
++    this.opts = n;
++  }
++
++  setSize(w: number, h: number) {
++    const pr = this.renderer.getPixelRatio();
++    this.sceneRT.setSize(w * pr, h * pr);
++    this.aoRT.setSize(Math.ceil(w * pr / 2), Math.ceil(h * pr / 2));
++    this.composer.setPixelRatio(pr);
++    this.composer.setSize(w, h);
++  }
++
++  render() {
++    const r = this.renderer, c = this.camera;
++    r.setRenderTarget(this.sceneRT);
++    r.render(this.scene, c);
++    if (this.opts.ssao) {
++      const su = (this.ssao.material as THREE.ShaderMaterial).uniforms;
++      su.tDepth.value = this.sceneRT.depthTexture;
++      su.uProj.value.copy(c.projectionMatrix); su.uProjInv.value.copy(c.projectionMatrixInverse);
++      r.setRenderTarget(this.aoRT); this.ssao.render(r);
++    }
++    this.u.uProjInv.value.copy(c.projectionMatrixInverse);
++    this.u.uCamWorld.value.copy(c.matrixWorld);
++    this.u.uCamPos.value.copy(c.position);
++    this.tone.uniforms.uExposure.value = r.toneMappingExposure; // applyTime() drives exposure with the day
++    this.composer.render();
++  }
++}
+diff --git a/src/ui/GraphicsSettings.ts b/src/ui/GraphicsSettings.ts
+new file mode 100644
+index 0000000..bef3b8e
+--- /dev/null
++++ b/src/ui/GraphicsSettings.ts
+@@ -0,0 +1,166 @@
++/**
++ * Graphics settings for Veilspire: quality presets, integrated-GPU auto-detect, dynamic resolution and a small
++ * settings panel (O in game, or the "Graphics" selector on the title screen). Settings persist in localStorage under
++ * `veil.gfx`.
++ * Author: Claude (roadmap step 4).
++ */
++import type * as THREE from 'three';
++
++export type PresetName = 'low' | 'medium' | 'high' | 'ultra';
++
++/** Everything a preset controls. `pixelRatio` is the ceiling that dynamic resolution scales down from. */
++export interface GraphicsOptions {
++  preset: PresetName | 'custom';
++  pixelRatio: number;
++  msaa: 0 | 2 | 4;
++  bloom: boolean;
++  ssao: boolean;
++  /** Sun shadow-map size, 0 = no shadows. */
++  shadows: 0 | 1024 | 2048 | 4096;
++  /** Lower the render resolution when frames run over the budget, raise it again when there is headroom. */
++  dynamicRes: boolean;
++  targetFps: number;
++}
++
++type PresetValues = Pick<GraphicsOptions, 'pixelRatio' | 'msaa' | 'bloom' | 'ssao' | 'shadows'>;
++
++const dpr = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
++
++/** Built-in presets. Low targets 45 FPS on an HD 620 class iGPU (i5-7200U); Ultra assumes a discrete GPU. */
++export const PRESETS: Record<PresetName, () => PresetValues> = {
++  low: () => ({ pixelRatio: Math.min(dpr(), 0.75), msaa: 0, bloom: false, ssao: false, shadows: 1024 }),
++  medium: () => ({ pixelRatio: Math.min(dpr(), 1), msaa: 2, bloom: true, ssao: false, shadows: 2048 }),
++  high: () => ({ pixelRatio: Math.min(dpr(), 1.5), msaa: 4, bloom: true, ssao: true, shadows: 2048 }),
++  ultra: () => ({ pixelRatio: Math.min(dpr(), 2), msaa: 4, bloom: true, ssao: true, shadows: 4096 }),
++};
++
++export const STORAGE_KEY = 'veil.gfx';
++
++/** GPU name from WEBGL_debug_renderer_info (when the browser exposes it) and whether it looks integrated / weak. */
++export function detectGPU(renderer: THREE.WebGLRenderer): { name: string; integrated: boolean; weak: boolean } {
++  let name = '';
++  try {
++    const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
++    name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
++  } catch { /* context lost or blocked: treat as unknown */ }
++  const integrated = /intel|iris|uhd|hd graphics|mali|adreno|powervr|apple gpu|swiftshader|llvmpipe|microsoft basic/i.test(name);
++  const weak = /hd graphics|uhd graphics|mali|adreno|powervr|swiftshader|llvmpipe|microsoft basic/i.test(name); // older / mobile / software
++  return { name, integrated, weak };
++}
++
++/** Preset to start from when the player has never picked one. */
++export function recommendedPreset(gpu: { integrated: boolean; weak: boolean }): PresetName {
++  return gpu.weak ? 'low' : gpu.integrated ? 'medium' : 'high';
++}
++
++/**
++ * Owns the graphics options and applies them through a callback (main.ts wires the renderer, post chain and sun).
++ * Call {@link GraphicsSettings.frame} once per real frame to drive dynamic resolution.
++ */
++export class GraphicsSettings {
++  opts: GraphicsOptions;
++  /** Dynamic-resolution factor applied on top of opts.pixelRatio, in [MIN_SCALE, 1]. */
++  scale = 1;
++  readonly gpu: ReturnType<typeof detectGPU>;
++  private apply: (o: GraphicsOptions, pixelRatio: number) => void;
++  private ema = 0; private settle = 0; private good = 0;
++  private panel: HTMLElement | null = null;
++  static readonly MIN_SCALE = 0.5;
++
++  /**
++   * @param renderer used for GPU detection
++   * @param apply called with the options and effective pixel ratio whenever either changes
++   */
++  constructor(renderer: THREE.WebGLRenderer, apply: (o: GraphicsOptions, pixelRatio: number) => void) {
++    this.apply = apply;
++    this.gpu = detectGPU(renderer);
++    const rec = recommendedPreset(this.gpu);
++    this.opts = this.load() ?? { preset: rec, ...PRESETS[rec](), dynamicRes: true, targetFps: 45 };
++  }
++
++  /** Effective renderer pixel ratio: the preset's ceiling times the dynamic-resolution factor. */
++  get pixelRatio() { return Math.max(0.35, this.opts.pixelRatio * this.scale); }
++
++  /** Saved options, or null when there are none (or they can't be read). */
++  private load(): GraphicsOptions | null {
++    try {
++      const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return null;
++      const o = JSON.parse(raw) as Partial<GraphicsOptions>;
++      if (o.preset === 'custom') return { ...PRESETS.medium(), dynamicRes: true, targetFps: 45, ...o } as GraphicsOptions;
++      if (o.preset && PRESETS[o.preset]) return { preset: o.preset, ...PRESETS[o.preset](), dynamicRes: o.dynamicRes ?? true, targetFps: 45 };
++    } catch { /* storage blocked or corrupt: fall back to the recommendation */ }
++    return null;
++  }
++  private save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.opts)); } catch { /* storage blocked */ } }
++
++  /** Re-apply the current options (also after a window resize). */
++  applyNow() { this.apply(this.opts, this.pixelRatio); }
++
++  /** Switch to a built-in preset (resets dynamic resolution to full scale). */
++  setPreset(name: PresetName) {
++    this.opts = { ...this.opts, preset: name, ...PRESETS[name]() };
++    this.scale = 1; this.save(); this.applyNow(); this.syncPanel();
++  }
++
++  /** Change individual options; the preset becomes 'custom' unless only dynamicRes / targetFps changed. */
++  set(patch: Partial<Omit<GraphicsOptions, 'preset'>>) {
++    const custom = Object.keys(patch).some(k => k !== 'dynamicRes' && k !== 'targetFps');
++    this.opts = { ...this.opts, ...patch, preset: custom ? 'custom' : this.opts.preset };
++    if (patch.dynamicRes === false) this.scale = 1;
++    this.save(); this.applyNow(); this.syncPanel();
++  }
++
++  /**
++   * Feed one real frame's duration (ms). Keeps a smoothed average, steps the resolution scale down while frames run
++   * over the budget (1000 / targetFps) and back up after ~3 s of headroom.
++   */
++  frame(ms: number) {
++    if (!(ms > 0) || ms > 250) return; // ignore tab switches / hitches
++    this.ema = this.ema ? this.ema * 0.92 + ms * 0.08 : ms;
++    if (!this.opts.dynamicRes || (this.settle -= ms) > 0) return; // let a change take effect before judging it
++    const budget = 1000 / this.opts.targetFps;
++    let next = this.scale;
++    if (this.ema > budget * 1.08) { next = Math.max(GraphicsSettings.MIN_SCALE, this.scale - 0.1); this.good = 0; }
++    else if (this.ema < budget * 0.8 && this.scale < 1) { if ((this.good += ms) > 3000) { next = Math.min(1, this.scale + 0.05); this.good = 0; } }
++    else this.good = 0;
++    if (next !== this.scale) { this.scale = next; this.settle = 700; this.applyNow(); this.syncPanel(); }
++  }
++
++  /** Smoothed frame time (ms), the FPS it implies and the current resolution, for the panel and play-tests. */
++  stats() { return { frameMs: this.ema, fps: this.ema ? 1000 / this.ema : 0, scale: this.scale, pixelRatio: this.pixelRatio }; }
++
++  // ---------------------------------------------------------------- panel
++  /** Build the settings panel inside `parent` (hidden until {@link toggle}). */
++  mountPanel(parent: HTMLElement) {
++    const p = document.createElement('div'); p.id = 'gfxPanel';
++    p.innerHTML = `<h3>Graphics</h3>
++      <label>Preset <select data-k="preset"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option><option value="custom" disabled>Custom</option></select></label>
++      <label>Render scale <select data-k="pixelRatio"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
++      <label>Anti-aliasing <select data-k="msaa"><option value="0">Off</option><option value="2">MSAA 2x</option><option value="4">MSAA 4x</option></select></label>
++      <label>Shadows <select data-k="shadows"><option value="0">Off</option><option value="1024">Low</option><option value="2048">High</option><option value="4096">Ultra</option></select></label>
++      <label><input type="checkbox" data-k="bloom"/> Bloom</label>
++      <label><input type="checkbox" data-k="ssao"/> Ambient occlusion (SSAO)</label>
++      <label><input type="checkbox" data-k="dynamicRes"/> Dynamic resolution (target ${this.opts.targetFps} FPS)</label>
++      <p class="gfxInfo"></p><p class="hint">O or Esc to close</p>`;
++    p.addEventListener('change', e => {
++      const el = e.target as HTMLInputElement | HTMLSelectElement, k = el.dataset.k as keyof GraphicsOptions;
++      if (k === 'preset') this.setPreset(el.value as PresetName);
++      else if (el instanceof HTMLInputElement && el.type === 'checkbox') this.set({ [k]: el.checked });
++      else this.set({ [k]: +el.value });
++    });
++    parent.append(p); this.panel = p; this.syncPanel();
++  }
++
++  get open() { return !!this.panel?.classList.contains('show'); }
++  toggle(show = !this.open) { this.panel?.classList.toggle('show', show); this.syncPanel(); }
++
++  private syncPanel() {
++    const p = this.panel; if (!p) return;
++    p.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]').forEach(el => {
++      const v = this.opts[el.dataset.k as keyof GraphicsOptions];
++      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
++    });
++    const s = this.stats();
++    p.querySelector('.gfxInfo')!.textContent = `${this.gpu.name || 'GPU unknown'}${this.gpu.integrated ? ' (integrated)' : ''} · scale ${Math.round(s.scale * 100)}% · ${s.fps ? Math.round(s.fps) : '-'} fps`;
++  }
++}

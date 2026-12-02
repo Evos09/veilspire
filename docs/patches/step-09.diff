@@ -1,0 +1,647 @@
+diff --git a/index.html b/index.html
+index d0fab40..1cca87d 100644
+--- a/index.html
++++ b/index.html
+@@ -120,6 +120,9 @@
+   #dlgPortrait { float: left; width: 96px; height: 96px; object-fit: cover; margin: 0 18px 4px 0; border: 1px solid rgba(232,194,106,.5); display: none; }
+   #dlgName { font: 600 16px Georgia, serif; color: var(--gold); letter-spacing: .06em; margin-bottom: 8px; }
+   #dlgText { font: 17px/1.55 Georgia, serif; min-height: 52px; }
++  #dlgChoices { display: none; flex-direction: column; gap: 6px; margin-top: 12px; clear: both; }
++  .dlgChoice { text-align: left; padding: 8px 12px; font: 15px/1.4 Georgia, serif; color: var(--ink); background: rgba(255,255,255,.04); border: 1px solid rgba(232,194,106,.25); border-radius: 3px; cursor: pointer; }
++  .dlgChoice.sel, .dlgChoice:hover { background: rgba(232,194,106,.16); border-color: rgba(232,194,106,.7); color: #fff; }
+   #dlgMore { position: absolute; right: 16px; bottom: 8px; color: var(--gold); font-size: 12px; animation: bob 1s infinite alternate; }
+   @keyframes bob { to { transform: translateY(3px); } }
+   /* prologue */
+diff --git a/src/data/dialogues/hayame.json b/src/data/dialogues/hayame.json
+new file mode 100644
+index 0000000..cdb7f80
+--- /dev/null
++++ b/src/data/dialogues/hayame.json
+@@ -0,0 +1,121 @@
++{
++  "_about": "Master Hayame's dialogue tree (roadmap step 9, author Claude). Format: see src/story/DialogueTree.ts. {name} = player, {kills} = trial kills.",
++  "id": "hayame",
++  "speaker": "Master Hayame",
++  "portrait": "hayame",
++  "entry": [
++    { "if": { "step": 0 }, "goto": "intro" },
++    { "if": { "step": 1 }, "goto": "trial" },
++    { "if": { "step": 2 }, "goto": "trial_done" },
++    { "if": { "step": 3 }, "goto": "during" },
++    { "if": { "step": 4 }, "goto": "confession" },
++    { "if": { "step": 6 }, "goto": "ending" },
++    { "goto": "idle" }
++  ],
++  "nodes": {
++    "intro": {
++      "lines": [
++        "So you came, {name}. Good. Sit. No, stand. There is no time to sit any more.",
++        "You have seen the grey creeping into the fields. The old ones call it the Pale. It is spreading faster this year.",
++        "Ten great beasts guard this land. The Wardens. Once they were men and women, the Shogun's generals, and their souls are bound inside those bodies.",
++        "Defeat a Warden and its soul goes free. Free all ten and the Pale will lift. The Waking Spire will open."
++      ],
++      "choices": [
++        { "id": "ask_pale", "text": "What is the Pale, truly?", "if": { "notFlag": "choice:ask_pale" }, "goto": "pale" },
++        { "id": "ask_why", "text": "Why send me, and not the Shogun's samurai?", "if": { "notFlag": "choice:ask_why" }, "goto": "why" },
++        { "id": "accept_oath", "text": "I will free them. You have my oath.", "goto": "intro_gift" }
++      ]
++    },
++    "pale": {
++      "lines": [
++        "Forgetting. Colour goes first, then names, then the reason anything was loved at all.",
++        "A field in the Pale still grows rice. Nobody remembers why they should eat it."
++      ],
++      "goto": "intro_more"
++    },
++    "why": {
++      "lines": [
++        "The Shogun's samurai are ronin now, or bandits, or bones. The Hollow Choir took the rest.",
++        "And you are the only student I have left who still listens. Mostly."
++      ],
++      "goto": "intro_more"
++    },
++    "intro_more": {
++      "lines": ["Anything else, before I put a sword in your hands?"],
++      "choices": [
++        { "id": "ask_pale", "text": "What is the Pale, truly?", "if": { "notFlag": "choice:ask_pale" }, "goto": "pale" },
++        { "id": "ask_why", "text": "Why send me, and not the Shogun's samurai?", "if": { "notFlag": "choice:ask_why" }, "goto": "why" },
++        { "id": "accept_oath", "text": "I will free them. You have my oath.", "goto": "intro_gift" }
++      ]
++    },
++    "intro_gift": {
++      "lines": [
++        "Take these. Hinoko was my first katana. The nodachi hung above our shrine for forty years. Swing it with both hands or not at all.",
++        "But first show me your blade is more than a stick. Cut down five of the creatures on the plains, then come back to me."
++      ],
++      "effect": "give_starter_kit"
++    },
++    "trial": {
++      "lines": ["Five creatures on the plains, {name}. Go on. The grass will not cut itself.", "({kills} / 5 slain)"]
++    },
++    "trial_done": {
++      "lines": [
++        "Hm. Your footwork is still sloppy, but your blade is honest.",
++        "The first Warden is the Grovekeeper Aurox. It sleeps in the stone circle west of here, where the plains turn toward the Spire.",
++        "Press M for your map. The red circles are the Warden arenas. Eat when you are hurt (R), roll away when it rears up (Q).",
++        "Go. And {name}, whatever the freed souls tell you, come back and tell me. Everything."
++      ],
++      "effect": "trial_reward"
++    },
++    "during": {
++      "lines": ["Free the next Warden, {name}. They grow stronger the closer you get to the Spire. Do not rush."],
++      "insert": "freed_memories",
++      "choices": [
++        { "id": "ask_grey", "text": "The souls speak of a woman in grey. Who is she?", "if": { "all": [{ "flag": "heard_grey" }, { "notFlag": "choice:ask_grey" }] }, "goto": "dodge_grey" },
++        { "id": "leave_during", "text": "I will go on." }
++      ]
++    },
++    "dodge_grey": {
++      "lines": ["... Free them all, {name}. Then ask me again, and I will answer. You have my word, for whatever it is worth."],
++      "set": { "hayame_evaded": true }
++    },
++    "confession": {
++      "lines": [
++        "So. They told you about the woman in grey.",
++        "Yes. It was me. I held the knife. I thought a land guarded forever would never fade. I was a fool with a steady hand.",
++        "Kagetsura tried to stop me, and I sealed him in his own Spire so no one would undo it."
++      ],
++      "choices": [
++        { "id": "forgive", "text": "I forgive you, Master.", "set": { "hayame_forgiven": true }, "goto": "confession_forgive" },
++        { "id": "reproach", "text": "You let me fight your war for you.", "set": { "hayame_reproached": true }, "goto": "confession_reproach" }
++      ]
++    },
++    "confession_forgive": {
++      "lines": ["Do not be kind to me yet. Be kind to him.", "Go up, {name}. Free him. That is the last thing I will ever ask of you."],
++      "effect": "confession_heard"
++    },
++    "confession_reproach": {
++      "lines": ["Yes. I did. And I would do it again, because you can finish what I could not.", "Go up, {name}. Free him. That is the last thing I will ever ask of you."],
++      "effect": "confession_heard"
++    },
++    "ending": {
++      "lines": [
++        "You freed him. I felt it. The whole land breathed out at once.",
++        { "if": { "flag": "hayame_forgiven" }, "text": "He forgave me too, you say? Then that is two of you. I suppose I must learn to forgive myself. That will take longer than twenty years." },
++        { "if": { "notFlag": "hayame_forgiven" }, "text": "He forgave me? ... You have not, and you are right not to. But I will try to earn it." },
++        "The Pale is lifting, but the land still remembers the wound. Keep your blade sharp, {name}. There will always be wanderers who need one."
++      ],
++      "effect": "ending_reward"
++    },
++    "idle": {
++      "lines": ["Keep your blade sharp, {name}."],
++      "choices": [
++        { "id": "ask_spire", "text": "What is at the top of the Spire now?", "if": { "step": 7 }, "goto": "spire" },
++        { "id": "leave_idle", "text": "Farewell, Master." }
++      ]
++    },
++    "spire": {
++      "lines": ["A garden, they say. His garden. Nobody tends it now. Perhaps you should."]
++    }
++  }
++}
+diff --git a/src/data/dialogues/townsfolk.json b/src/data/dialogues/townsfolk.json
+new file mode 100644
+index 0000000..f42e653
+--- /dev/null
++++ b/src/data/dialogues/townsfolk.json
+@@ -0,0 +1,26 @@
++{
++  "_about": "Shared tree for the townsfolk (roadmap step 9, author Claude). {rumour} = this NPC's rumour, {npc} = NPC id (per-NPC flags).",
++  "id": "townsfolk",
++  "speaker": "{speaker}",
++  "portrait": "{model}",
++  "entry": [{ "goto": "rumour" }],
++  "nodes": {
++    "rumour": {
++      "lines": ["{rumour}"],
++      "choices": [
++        { "id": "ask_hayame", "text": "Do you know Master Hayame?", "if": { "notFlag": "asked_hayame:{npc}" }, "set": { "asked_hayame:{npc}": true }, "goto": "hayame" },
++        { "id": "share_onigiri", "text": "You look hungry. Take an onigiri.", "if": { "all": [{ "has": "onigiri" }, { "notFlag": "fed:{npc}" }] }, "set": { "fed:{npc}": true }, "effect": "share_onigiri", "goto": "thanks" },
++        { "id": "farewell", "text": "Farewell." }
++      ]
++    },
++    "hayame": {
++      "lines": [
++        { "if": { "step": [0, 1, 2, 3] }, "text": "Everyone knows her. She taught the Shogun, they say. She never smiles, but she lights a lantern at the shore every year." },
++        { "if": { "step": [4, 5, 6, 7] }, "text": "She has not left the dojo in days. Whatever you told her, it cut deep." }
++      ]
++    },
++    "thanks": {
++      "lines": ["For me? ... Thank you, ronin. Here, my grandmother swore by these. Take them before I change my mind."]
++    }
++  }
++}
+diff --git a/src/story/DialogueTree.ts b/src/story/DialogueTree.ts
+new file mode 100644
+index 0000000..511457b
+--- /dev/null
++++ b/src/story/DialogueTree.ts
+@@ -0,0 +1,69 @@
++/**
++ * JSON dialogue trees: data types, loading and evaluation.
++ * Author: Claude (roadmap step 9).
++ *
++ * Trees live in src/data/dialogues/<id>.json and are bundled at build time. A tree has:
++ *  - speaker / portrait: defaults for its nodes. Both are templates ({speaker}, {model} ... from the context).
++ *  - entry: the first rule whose `if` holds picks the start node.
++ *  - nodes: { lines, insert?, choices?, set?, effect?, goto? }.
++ *    A line is a string or { if, text }. `insert` names a dynamic line source (Story supplies it).
++ *    With choices the node waits for one; each choice can have if / set / effect / goto.
++ *    Without choices, `set` and `effect` apply when the node ends and `goto` continues the conversation.
++ * Conditions (all keys must hold): step (number or list), flag / notFlag (quest flag name), has (item id),
++ * all (list of conditions). Every text and flag name may use {placeholders} from the context.
++ */
++
++export type Cond = { step?: number | number[]; flag?: string; notFlag?: string; has?: string; all?: Cond[] };
++export type Line = string | { if: Cond; text: string };
++export interface Choice { id: string; text: string; if?: Cond; set?: Record<string, unknown>; effect?: string; goto?: string }
++export interface DNode { speaker?: string; lines: Line[]; insert?: string; choices?: Choice[]; set?: Record<string, unknown>; effect?: string; goto?: string }
++export interface Tree { id: string; speaker: string; portrait?: string | null; entry: { if?: Cond; goto: string }[]; nodes: Record<string, DNode> }
++
++/** What conditions and templates are evaluated against. */
++export interface DialogueContext {
++  step: number;
++  flags: Record<string, unknown>;
++  has(item: string): boolean;
++  /** Template values ({name}, {kills}, {npc}, ...). */
++  vars: Record<string, string | number>;
++}
++
++const files = import.meta.glob('../data/dialogues/*.json', { eager: true, import: 'default' }) as Record<string, Tree>;
++/** All bundled trees by id. */
++export const TREES: Record<string, Tree> = Object.fromEntries(Object.values(files).map(t => [t.id, t]));
++
++/** Replace {key} placeholders from ctx.vars (unknown keys are left as they are). */
++export function fill(text: string, ctx: DialogueContext): string {
++  return text.replace(/\{(\w+)\}/g, (m, k) => (k in ctx.vars ? String(ctx.vars[k]) : m));
++}
++
++/** Whether a condition holds (a missing condition always does). */
++export function test(c: Cond | undefined, ctx: DialogueContext): boolean {
++  if (!c) return true;
++  if (c.step != null && !(Array.isArray(c.step) ? c.step.includes(ctx.step) : c.step === ctx.step)) return false;
++  if (c.flag && !ctx.flags[fill(c.flag, ctx)]) return false;
++  if (c.notFlag && ctx.flags[fill(c.notFlag, ctx)]) return false;
++  if (c.has && !ctx.has(c.has)) return false;
++  if (c.all && !c.all.every(x => test(x, ctx))) return false;
++  return true;
++}
++
++/** Start node id of a tree for this context (its first matching entry rule), or null. */
++export function entryNode(tree: Tree, ctx: DialogueContext): string | null {
++  return tree.entry.find(e => test(e.if, ctx))?.goto ?? null;
++}
++
++/** A node's visible lines (conditions applied, templates filled). `insert` lines are added by the caller. */
++export function linesOf(node: DNode, ctx: DialogueContext): string[] {
++  return node.lines.filter(l => typeof l === 'string' || test(l.if, ctx)).map(l => fill(typeof l === 'string' ? l : l.text, ctx));
++}
++
++/** A node's available choices, with their text filled in. */
++export function choicesOf(node: DNode, ctx: DialogueContext): Choice[] {
++  return (node.choices ?? []).filter(c => test(c.if, ctx)).map(c => ({ ...c, text: fill(c.text, ctx) }));
++}
++
++/** Apply a `set` map to the flags (flag names are templates, e.g. "fed:{npc}"). */
++export function applySet(set: Record<string, unknown> | undefined, ctx: DialogueContext) {
++  if (set) for (const [k, v] of Object.entries(set)) ctx.flags[fill(k, ctx)] = v;
++}
+diff --git a/src/story/Story.js b/src/story/Story.js
+index 6a2cb9b..3a0d50c 100644
+--- a/src/story/Story.js
++++ b/src/story/Story.js
+@@ -6,9 +6,13 @@ import { ITEMS } from '../data/items.js';
+ import { PROLOGUE, GENERALS, HAYAME, WARDEN_ORDER } from '../data/story.js';
+ import { SPIRE } from '../world/Places.js';
+ import { asset } from '../world/Assets.js';
++import { DialogueUI } from '../ui/Dialogue.tsx';
++import { TREES, entryNode, linesOf, choicesOf, applySet, fill } from './DialogueTree.ts';
+ 
+ // Runs "The Last Oath": prologue, Master Hayame and the townsfolk (F to talk), the quest chain,
+ // the objective tracker and the memories released when each Warden falls.
++// Conversations are JSON dialogue trees (src/data/dialogues, story/DialogueTree.ts) shown by ui/Dialogue.tsx;
++// choices set quest flags through onChoice() (saved with the story as story.flags). Roadmap step 9.
+ //   step 0 talk to Hayame · 1 slay 5 creatures · 2 report back · 3 free the Wardens (9)
+ //   4 hear the confession · 5 free the Shogun · 6 report back · 7 epilogue (free roam)
+ const $ = id => document.getElementById(id);
+@@ -41,72 +45,116 @@ function tag(text, color) {
+ export class Story {
+   constructor({ scene, land, player, inv, hud, getName }) {
+     Object.assign(this, { scene, land, player, inv, hud, getName });
+-    this.st = inv.story; this.npcs = []; this.dialog = null; this.near = null;
++    this.st = inv.story; this.npcs = []; this.near = null;
++    this.st.flags ??= {}; // quest flags set by dialogue choices (older saves have none)
++    this.ui = new DialogueUI();
+     // Master Hayame stands in Emberhearth's plaza, beside the pagoda
+     const [sx, sz] = SPAWN.p;
+-    this.addNpc('hayame', HAYAME.name, sx + 9, sz - 13, makeWanderer('#7a7a82', { weapon: null, head: null, body: 'travel_robe' }, { model: 'hayame', hair: '#d8d8d8', hakama: '#3a3a44', skin: '#c8a080' }), '#ffd88a');
++    this.addNpc('hayame', HAYAME.name, sx + 9, sz - 13, makeWanderer('#7a7a82', { weapon: null, head: null, body: 'travel_robe' }, { model: 'hayame', hair: '#d8d8d8', hakama: '#3a3a44', skin: '#c8a080' }), '#ffd88a', null, 'hayame');
+     // townsfolk with rumours
+     let k = 0;
+     const cloaks = ['#5a3a2a', '#2a4a5a', '#6a5a3a', '#3a5a3a', '#6a2a2a', '#4a3a5a'];
+     for (const t of TOWNS) for (let i = 0; i < 4; i++, k++) {
+       let a = (i / 4) * Math.PI * 2 + 0.6 + t.p[0], d = 16 + (k % 3) * 5, x = t.p[0] + Math.cos(a) * d, z = t.p[1] + Math.sin(a) * d;
+       if (Math.hypot(x - sx - 9, z - sz + 13) < 9) { a += 1.2; x = t.p[0] + Math.cos(a) * d; z = t.p[1] + Math.sin(a) * d; } // keep clear of Hayame
+-      const model = makeWanderer(cloaks[k % cloaks.length], { weapon: null, head: null, body: 'travel_robe' }, { model: ['farmer', 'merchant', 'monk', 'fisher'][k % 4] });
+-      this.addNpc(`folk${k}`, NAMES[k % NAMES.length], x, z, model, '#e8f0ff', RUMOURS[k % RUMOURS.length]);
++      const kind = ['farmer', 'merchant', 'monk', 'fisher'][k % 4];
++      const model = makeWanderer(cloaks[k % cloaks.length], { weapon: null, head: null, body: 'travel_robe' }, { model: kind });
++      this.addNpc(`folk${k}`, NAMES[k % NAMES.length], x, z, model, '#e8f0ff', RUMOURS[k % RUMOURS.length], kind);
+     }
+     addEventListener('keydown', e => {
+       if (this.player.typing || e.repeat) return;
+-      if (this.dialog && ['KeyF', 'Space', 'Enter', 'KeyE'].includes(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); this.advance(); }
+-      else if (!this.dialog && e.code === 'KeyF' && this.near && !this.player.uiOpen && !this.player.dead) { e.stopImmediatePropagation(); this.talk(this.near); }
++      if (this.dialog) { if (this.ui.handleKey(e) || this.ui.awaitingChoice) { e.preventDefault(); e.stopImmediatePropagation(); } } // choosing: keys are for the menu
++      else if (e.code === 'KeyF' && this.near && !this.player.uiOpen && !this.player.dead) { e.stopImmediatePropagation(); this.talk(this.near); }
+     }, true);
+-    $('dialog').addEventListener('click', () => this.advance());
+-    addEventListener('mousedown', () => { if (this.dialog && this.player.locked) this.advance(); });
++    addEventListener('mousedown', () => { if (this.dialog && !this.ui.awaitingChoice && this.player.locked) this.advance(); });
+   }
+-  addNpc(id, name, x, z, model, color, line) {
++  /** True while a conversation is on screen. */
++  get dialog() { return this.ui.open; }
++  addNpc(id, name, x, z, model, color, line, portrait = null) {
+     model.position.set(x, this.land.heightAt(x, z), z);
+     model.add(tag(name, color)); this.scene.add(model);
+-    this.npcs.push({ id, name, model, line, phase: Math.random() * 10 });
++    this.npcs.push({ id, name, model, line, portrait, phase: Math.random() * 10 });
+   }
+ 
+   // ---------------------------------------------------------------- dialogue
++  // A linear conversation (kept for existing callers, e.g. the Warden souls): one page, no choices.
+   say(speaker, lines, done, portrait = null) {
+     const name = this.getName();
+-    const img = $('dlgPortrait'); img.style.display = portrait ? 'block' : 'none'; if (portrait) img.src = portrait;
+-    this.dialog = { speaker, lines: lines.map(l => l.replaceAll('{name}', name)), i: 0, done };
+-    this.player.uiOpen = true; this.player.keys.clear();
+-    $('dialog').classList.add('show'); this.show();
++    this.begin();
++    this.ui.show({ speaker, portrait, lines: lines.map(l => l.replaceAll('{name}', name)), choices: [] }, () => this.end(done));
+   }
+-  show() {
+-    const d = this.dialog; $('dlgName').textContent = d.speaker; $('dlgText').textContent = '';
+-    $('dlgMore').textContent = d.i < d.lines.length - 1 ? '▼' : '■';
+-    d.chars = 0; d.full = d.lines[d.i];
+-  }
+-  advance() {
+-    const d = this.dialog; if (!d) return;
+-    if (d.chars < d.full.length) { d.chars = d.full.length; $('dlgText').textContent = d.full; return; } // finish the typewriter first
+-    if (++d.i < d.lines.length) return this.show();
+-    this.dialog = null; this.player.uiOpen = false; $('dialog').classList.remove('show');
++  advance() { this.ui.advance(); }
++  begin() { this.player.uiOpen = true; this.player.keys.clear(); }
++  end(done) {
++    this.player.uiOpen = false;
+     if (this.talking) { this.talking.model.userData.talking = false; this.talking = null; }
+-    d.done?.();
++    done?.();
+   }
+-  talk(npc) {
++  /** Evaluation context for dialogue trees; step / kills are read live because effects change them mid-conversation. */
++  context(vars = {}) {
++    const S = this.st, inv = this.inv, getName = this.getName;
++    return { get step() { return S.step; }, flags: S.flags, has: id => inv.has(id), vars: { name: getName(), get kills() { return S.kills; }, ...vars } };
++  }
++  /** Start tree `id` at its entry node; false if the tree or a matching entry is missing. */
++  runTree(id, vars = {}) {
++    const tree = TREES[id], ctx = this.context(vars), start = tree && entryNode(tree, ctx);
++    if (!start) { console.error(`dialogue "${id}": ${tree ? 'no entry matches' : 'tree not found'} (falling back to a plain line)`); return false; }
++    this.begin(); this.runNode(tree, start, ctx);
++    return true;
++  }
++  runNode(tree, id, ctx) {
++    const n = tree.nodes[id];
++    if (!n) { console.error(`dialogue "${tree.id}": missing node "${id}"`); return this.end(); }
++    const lines = [...linesOf(n, ctx), ...(n.insert ? this.insertLines(n.insert) : [])], choices = choicesOf(n, ctx);
++    const key = fill(tree.portrait ?? '', ctx), portrait = key && !key.includes('{') ? `assets/portraits/${key}.png` : null;
++    this.ui.show({ speaker: fill(n.speaker ?? tree.speaker, ctx), portrait, lines, choices }, picked => {
++      const c = picked == null ? null : choices.find(x => x.id === picked);
++      if (c) this.onChoice(c.id, c, ctx);
++      else { applySet(n.set, ctx); this.inv.save(); }
++      this.effect((c ?? n).effect);
++      const next = c ? c.goto : n.goto;
++      if (next) this.runNode(tree, next, ctx); else this.end();
++    });
++  }
++  /**
++   * A dialogue choice was made: record it as quest flag `choice:<id>` and apply the choice's own `set` flags.
++   * Other systems (quest journal, later dialogue) read these from story.flags.
++   * @param {string} id choice id from the dialogue JSON
++   */
++  onChoice(id, choice = null, ctx = this.context()) {
++    this.st.flags[`choice:${id}`] = true;
++    if (choice) applySet(choice.set, ctx);
++    this.inv.save();
++    this.hud.quest(this.objective());
++  }
++  /** Dynamic lines a node can ask for with `insert`. */
++  insertLines(kind) {
++    if (kind !== 'freed_memories') return [];
++    const heard = this.st.freed.map(id => `${GENERALS[id].name}: "${GENERALS[id].memory}"`);
++    return heard.length ? ['(You tell her what the freed souls said.)', ...heard.slice(-2), '... I see. Go on.'] : [];
++  }
++  /** Named story effects the dialogue JSON can trigger. */
++  effect(name) {
+     const S = this.st, inv = this.inv;
+-    this.talking = npc; npc.model.userData.talking = true;
+-    if (npc.id !== 'hayame') return this.say(npc.name, [npc.line]);
+-    if (S.step === 0) this.say(HAYAME.name, HAYAME.intro, () => {
++    if (!name) return;
++    if (name === 'give_starter_kit') {
+       for (const id of ['hinoko', 'temple_nodachi']) if (!inv.has(id)) { inv.add(id); this.hud.loot(`Received: ${ITEMS[id].name}`, '#6ad08a'); }
+       inv.add('onigiri', 3); this.hud.loot('Received: 3 Onigiri', '#d8d4cc');
+       S.kills = 0; this.set(1);
+       this.hud.banner('Hinoko & the Temple Nodachi', 'Press E to open your inventory and equip them.');
+-    });
+-    else if (S.step === 1) this.say(HAYAME.name, [...HAYAME.trial, `(${S.kills} / 5 slain)`]);
+-    else if (S.step === 2) this.say(HAYAME.name, HAYAME.trialDone, () => { inv.add('healing_herb', 3); this.hud.loot('Received: 3 Healing Herb', '#d8d4cc'); this.set(3); });
+-    else if (S.step === 3) {
+-      const heard = S.freed.map(id => `${GENERALS[id].name}: "${GENERALS[id].memory}"`);
+-      this.say(HAYAME.name, [...HAYAME.during, ...(heard.length ? ['(You tell her what the freed souls said.)', ...heard.slice(-2), '... I see. Go on.'] : [])]);
+-    } else if (S.step === 4) this.say(HAYAME.name, HAYAME.confession, () => this.set(5));
+-    else if (S.step === 6) this.say(HAYAME.name, HAYAME.ending, () => { inv.add('dojo_elixir', 3); this.set(7); this.hud.banner('The Last Oath', 'Story complete. Somnia is yours to wander.'); });
+-    else this.say(HAYAME.name, ['Keep your blade sharp, {name}.']);
++    } else if (name === 'trial_reward') { inv.add('healing_herb', 3); this.hud.loot('Received: 3 Healing Herb', '#d8d4cc'); this.set(3); }
++    else if (name === 'confession_heard') this.set(5);
++    else if (name === 'ending_reward') { inv.add('dojo_elixir', 3); this.set(7); this.hud.banner('The Last Oath', 'Story complete. Somnia is yours to wander.'); }
++    else if (name === 'share_onigiri') {
++      const i = inv.slots.findIndex(x => x?.id === 'onigiri'); if (i >= 0) inv.removeAt(i);
++      inv.add('healing_herb', 2); this.hud.loot('Received: 2 Healing Herb', '#d8d4cc');
++    } else console.error(`dialogue effect "${name}" is not defined (ignored)`);
++  }
++  talk(npc) {
++    this.talking = npc; npc.model.userData.talking = true;
++    const ok = npc.id === 'hayame' ? this.runTree('hayame')
++      : this.runTree('townsfolk', { speaker: npc.name, rumour: npc.line, npc: npc.id, model: npc.portrait ?? '' });
++    if (!ok) this.say(npc.name, [npc.line ?? '...']); // no tree: the old one-line behaviour
+   }
+   set(step) { this.st.step = step; this.inv.save(); this.hud.quest(this.objective()); }
+ 
+@@ -118,7 +166,9 @@ export class Story {
+       if (S.kills >= 5) { this.set(2); this.hud.banner('Trial complete', 'Return to Master Hayame in Emberhearth.'); }
+     }
+     if (!mob.boss || S.freed.includes(id)) return;
+-    S.freed.push(id); this.inv.save();
++    S.freed.push(id);
++    if (['grovekeeper_aurox', 'drowned_matriarch', 'elder_thornwyrm'].includes(id)) S.flags.heard_grey = true; // their memories name the woman in grey
++    this.inv.save();
+     const g = GENERALS[id];
+     setTimeout(() => this.say(`${g.name}, ${g.title}`, ['(The Warden\'s body dissolves into light. A soul rises and speaks.)', `"${g.memory}"`, '(Soul freed.)'], () => {
+       if (S.step === 3 && WARDEN_ORDER.slice(0, 9).every(w => S.freed.includes(w))) { this.set(4); this.hud.banner('Nine souls freed', 'Return to Master Hayame. She owes you the truth.'); }
+@@ -177,7 +227,6 @@ export class Story {
+     const prompt = $('talkPrompt');
+     prompt.style.display = this.near && !this.dialog && !this.player.uiOpen ? 'block' : 'none';
+     if (this.near) prompt.textContent = `F   Talk to ${this.near.name}`;
+-    const d = this.dialog;
+-    if (d && d.chars < d.full.length) { d.chars = Math.min(d.full.length, d.chars + dt * 55); $('dlgText').textContent = d.full.slice(0, Math.floor(d.chars)); }
++    this.ui.update(dt); // typewriter
+   }
+ }
+diff --git a/src/ui/Dialogue.tsx b/src/ui/Dialogue.tsx
+new file mode 100644
+index 0000000..deea141
+--- /dev/null
++++ b/src/ui/Dialogue.tsx
+@@ -0,0 +1,133 @@
++/**
++ * Dialogue box UI: speaker name, portrait, typewriter text and choice buttons.
++ * Author: Claude (roadmap step 9).
++ *
++ * Plain DOM (the project has no React, and this .tsx file contains no JSX); it drives the #dialog element in
++ * index.html. Story shows one page at a time: the lines of a dialogue node, then that node's choices, if any. Lines
++ * advance with F / Space / Enter / E or a click. Choices are picked with 1-9, the arrow keys + Enter, or the mouse,
++ * and the pointer lock is released while they are shown so the buttons can be clicked.
++ */
++
++/** One dialogue node as shown on screen. */
++export interface DialoguePage {
++  speaker: string;
++  /** Image URL, or null for none. */
++  portrait: string | null;
++  lines: string[];
++  choices: { id: string; text: string }[];
++}
++
++const ADVANCE_KEYS = ['KeyF', 'Space', 'Enter', 'KeyE'];
++const CPS = 55; // typewriter speed, characters per second
++
++export class DialogueUI {
++  private root: HTMLElement; private name: HTMLElement; private text: HTMLElement; private more: HTMLElement;
++  private img: HTMLImageElement; private list: HTMLElement;
++  private page: DialoguePage | null = null;
++  private i = 0; private chars = 0; private sel = 0; private choosing = false;
++  private done: ((choice: string | null) => void) | null = null;
++
++  constructor(root: HTMLElement = document.getElementById('dialog')!) {
++    this.root = root;
++    this.name = root.querySelector('#dlgName')!; this.text = root.querySelector('#dlgText')!; this.more = root.querySelector('#dlgMore')!;
++    this.img = root.querySelector('#dlgPortrait')!;
++    this.list = root.querySelector('#dlgChoices') ?? Object.assign(document.createElement('div'), { id: 'dlgChoices' });
++    if (!this.list.parentElement) root.append(this.list);
++    root.addEventListener('click', e => { if (!(e.target as HTMLElement).closest('#dlgChoices')) this.advance(); });
++    this.img.addEventListener('error', () => { this.img.style.display = 'none'; }); // missing portrait: text only
++  }
++
++  /** Whether a page is on screen. */
++  get open() { return this.page != null; }
++  /** Whether the choice buttons are shown (the mouse is needed). */
++  get awaitingChoice() { return this.choosing; }
++
++  /**
++   * Show a page. `done` gets the chosen choice id, or null when a page without choices was read to the end.
++   * @param page what to show
++   * @param done called once when the page is finished
++   */
++  show(page: DialoguePage, done: (choice: string | null) => void) {
++    this.page = page; this.done = done; this.i = 0; this.choosing = false;
++    this.name.textContent = page.speaker;
++    this.img.style.display = page.portrait ? 'block' : 'none'; if (page.portrait) this.img.src = page.portrait;
++    this.list.replaceChildren(); this.list.style.display = 'none';
++    this.root.classList.add('show');
++    if (!page.lines.length) this.showChoicesOrFinish(); else this.startLine();
++  }
++
++  /** Hide the box without calling back. */
++  close() { this.page = null; this.done = null; this.choosing = false; this.root.classList.remove('show'); }
++
++  /** Finish the current line, go to the next, or (after the last) show the choices / end the page. */
++  advance() {
++    const p = this.page; if (!p || this.choosing) return;
++    const full = p.lines[this.i] ?? '';
++    if (this.chars < full.length) { this.chars = full.length; this.text.textContent = full; return; } // finish the typewriter first
++    if (this.i < p.lines.length - 1) { this.i++; this.startLine(); return; }
++    this.showChoicesOrFinish();
++  }
++
++  /** Pick choice `n` (0-based) of the current page. */
++  choose(n: number) {
++    const c = this.page?.choices[n]; if (!c || !this.choosing) return;
++    this.finish(c.id);
++  }
++
++  /**
++   * Keyboard handling while the box is open; returns true when the key was used.
++   * @param e the keydown event (Story's capture-phase listener passes it on)
++   */
++  handleKey(e: KeyboardEvent): boolean {
++    if (!this.page) return false;
++    if (this.choosing) {
++      const n = this.page.choices.length, d = /^Digit([1-9])$/.exec(e.code);
++      if (d && +d[1] <= n) { this.choose(+d[1] - 1); return true; }
++      if (e.code === 'ArrowDown' || e.code === 'KeyS') { this.select((this.sel + 1) % n); return true; }
++      if (e.code === 'ArrowUp' || e.code === 'KeyW') { this.select((this.sel + n - 1) % n); return true; }
++      if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyF') { this.choose(this.sel); return true; }
++      return false;
++    }
++    if (ADVANCE_KEYS.includes(e.code)) { this.advance(); return true; }
++    return false;
++  }
++
++  /** Typewriter: reveal the current line over time. Call every frame. */
++  update(dt: number) {
++    const full = this.page?.lines[this.i]; if (full == null || this.choosing || this.chars >= full.length) return;
++    this.chars = Math.min(full.length, this.chars + dt * CPS);
++    this.text.textContent = full.slice(0, Math.floor(this.chars));
++  }
++
++  private startLine() {
++    const p = this.page!; this.chars = 0; this.text.textContent = '';
++    this.more.textContent = this.i < p.lines.length - 1 || p.choices.length ? '▼' : '■';
++  }
++
++  private showChoicesOrFinish() {
++    const p = this.page!;
++    if (!p.choices.length) { this.finish(null); return; }
++    this.choosing = true; this.more.textContent = '';
++    document.exitPointerLock?.();
++    this.list.replaceChildren(...p.choices.map((c, i) => {
++      const b = document.createElement('button'); b.type = 'button'; b.className = 'dlgChoice';
++      b.textContent = `${i + 1}. ${c.text}`;
++      b.addEventListener('click', ev => { ev.stopPropagation(); this.choose(i); });
++      b.addEventListener('mouseenter', () => this.select(i));
++      return b;
++    }));
++    this.list.style.display = 'flex'; this.select(0);
++  }
++
++  private select(i: number) {
++    this.sel = i;
++    this.list.querySelectorAll('.dlgChoice').forEach((b, k) => b.classList.toggle('sel', k === i));
++  }
++
++  private finish(choice: string | null) {
++    const done = this.done; this.page = null; this.done = null; this.choosing = false;
++    this.list.replaceChildren(); this.list.style.display = 'none';
++    this.root.classList.remove('show');
++    done?.(choice);
++  }
++}
+diff --git a/tools/blender/render_portraits.py b/tools/blender/render_portraits.py
+new file mode 100644
+index 0000000..de60b63
+--- /dev/null
++++ b/tools/blender/render_portraits.py
+@@ -0,0 +1,61 @@
++"""
++Veilspire: dialogue portraits (roadmap step 9). Author: Claude
++
++Renders a head-and-shoulders portrait of each NPC character model for the dialogue box (src/ui/Dialogue.tsx):
++  public/assets/characters/<name>.glb  ->  public/assets/portraits/<name>.png  (256 x 256, EEVEE, warm key light)
++
++  blender -b -P tools/blender/render_portraits.py -- public/assets [name ...]
++"""
++import os
++import sys
++
++sys.path.insert(0, os.path.dirname(__file__))
++import bpy  # noqa: E402
++from mathutils import Vector  # noqa: E402
++import lib  # noqa: E402
++
++BASE = lib.out_dir('public/assets')
++argv = sys.argv[sys.argv.index('--') + 2:] if '--' in sys.argv else []
++NAMES = argv or ['hayame', 'farmer', 'merchant', 'monk', 'fisher']
++OUT = os.path.abspath(os.path.join(BASE, 'portraits')); os.makedirs(OUT, exist_ok=True)  # Blender needs an absolute render path
++
++
++def light(name, kind, energy, loc, aim, color=(1, 1, 1), size=1.0):
++    """Add a light at `loc` pointing at `aim`."""
++    d = bpy.data.lights.new(name, kind); d.energy = energy; d.color = color
++    if kind == 'AREA': d.size = size
++    o = bpy.data.objects.new(name, d); o.location = loc; bpy.context.scene.collection.objects.link(o)
++    o.rotation_euler = (Vector(aim) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
++    return o
++
++
++for name in NAMES:
++    lib.reset()
++    bpy.ops.import_scene.gltf(filepath=os.path.join(BASE, 'characters', f'{name}.glb'))
++    bpy.context.view_layer.update()
++    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
++    pts = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
++    top = max(p.z for p in pts); bot = min(p.z for p in pts); h = top - bot
++    head = Vector((0, 0, top - h * 0.085))  # roughly eye level
++    sc = bpy.context.scene
++    cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam')); sc.collection.objects.link(cam)
++    cam.data.lens = 85
++    cam.location = head + Vector((0.16, -1.4, 0.03)) * (h / 1.75)  # glTF +Z (front) is Blender -Y: in front, a little to the side
++    cam.rotation_euler = (head - Vector((0, 0, h * 0.035)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
++    sc.camera = cam
++    light('Key', 'AREA', 180, (1.4, -1.8, top + 0.6), head, (1.0, 0.86, 0.68), 1.5)
++    light('Rim', 'AREA', 120, (-1.2, 1.4, top + 0.4), head, (0.6, 0.7, 1.0), 1.0)
++    light('Fill', 'AREA', 40, (-1.6, -1.6, top - 0.3), head, (1.0, 0.9, 0.8), 2.0)
++    if not sc.world: sc.world = bpy.data.worlds.new('W')
++    sc.world.use_nodes = True
++    sc.world.node_tree.nodes['Background'].inputs[0].default_value = (0.05, 0.035, 0.025, 1)
++    for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT', 'CYCLES'):
++        try:
++            sc.render.engine = eng; break
++        except TypeError:
++            continue
++    sc.render.resolution_x = sc.render.resolution_y = 256
++    sc.render.filepath = os.path.join(OUT, f'{name}.png')
++    bpy.ops.render.render(write_still=True)
++    print('PORTRAIT', sc.render.filepath, sc.render.engine)
++print('DONE portraits')

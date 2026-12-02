@@ -1,0 +1,23 @@
+{
+  "bay": 2.0,
+  "story": 3.8,
+  "roof": {
+    "w": 8.0,
+    "d": 6.0,
+    "rise": 2.5
+  },
+  "parts": [
+    "floor",
+    "foundation",
+    "post",
+    "roof_hip",
+    "roof_tile",
+    "veranda",
+    "veranda_steps",
+    "wall",
+    "wall_door",
+    "wall_kura",
+    "wall_kura_door",
+    "wall_window"
+  ]
+}
